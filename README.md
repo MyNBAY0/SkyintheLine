@@ -1,38 +1,40 @@
-# 🏙️ Skyline — Mod manager per Cities: Skylines II su Linux
+# 🏙️ Skyline — Mod manager for Cities: Skylines II on Linux
 
-Ispirato a **Skyve**, pensato per **Fedora** (e qualunque distro Linux): gestisce le mod
-**Thunderstore/BepInEx** e i **playset Paradox Mods** di Cities: Skylines II che gira via
-**Steam + Proton**, risolvendo automaticamente le insidie di compatibilità Linux.
+**English** | [Italiano](README.it.md)
 
-- **Zero dipendenze**: solo libreria standard di Python 3.9+ (su Fedora è già installato).
-- **Interfaccia web locale**: backend + UI nel browser, nessun Electron, nessun servizio esterno.
-- **Sicuro**: non tocca mai le mod aggiunte a mano; backup `.bak` prima di ogni scrittura nei file di Steam/Paradox.
+Inspired by **Skyve**, built for **Fedora** (and any Linux distro): manages
+**Thunderstore/BepInEx** mods and **Paradox Mods** playsets for Cities: Skylines II running via
+**Steam + Proton**, automatically handling the Linux compatibility pitfalls.
 
-> Progetto non affiliato né approvato da Colossal Order, Paradox Interactive o Skyve.
+- **Zero dependencies**: Python 3.9+ standard library only (already installed on Fedora).
+- **Local web interface**: backend + UI in the browser, no Electron, no external service.
+- **Safe**: never touches manually installed mods; `.bak` backups before any write to Steam/Paradox files.
+
+> Not affiliated with or endorsed by Colossal Order, Paradox Interactive, or Skyve.
 
 ---
 
-## 📦 Installazione
+## 📦 Installation
 
-Requisiti: Linux, Python 3.9+ e Steam con Cities: Skylines II (via Proton).
+Requirements: Linux, Python 3.9+ and Steam with Cities: Skylines II (via Proton).
 
-### Installazione rapida (consigliata)
+### Quick install (recommended)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MyNBAY0/SkyintheLine/main/install.sh | bash
 ```
 
-Lo script copia l'app in `~/.local/share/skyline`, crea il comando `skyline` in
-`~/.local/bin` e una voce nel menu applicazioni. Se `~/.local/bin` non è nel `PATH`,
-lo script te lo segnala.
+The script copies the app to `~/.local/share/skyline`, creates the `skyline` command in
+`~/.local/bin` and an applications menu entry. If `~/.local/bin` is not in your `PATH`,
+the script will tell you.
 
-Poi avvia:
+Then run:
 
 ```bash
 skyline
 ```
 
-### Da checkout locale
+### From a local checkout
 
 ```bash
 git clone https://github.com/MyNBAY0/SkyintheLine.git
@@ -40,28 +42,28 @@ cd SkyintheLine
 ./install.sh
 ```
 
-### Senza installare
+### Without installing
 
 ```bash
 git clone https://github.com/MyNBAY0/SkyintheLine.git
 cd SkyintheLine
 ./start-fedora.sh
-# oppure: python3 skyline.py
+# or: python3 skyline.py
 ```
 
-Vuoi solo provare l'interfaccia senza avere CS2 installato?
+Just want to try the UI without CS2 installed?
 
 ```bash
-skyline --demo --no-browser   # ambiente demo: Steam finto, BepInEx e mod VERE
+skyline --demo --no-browser   # demo environment: fake Steam, real BepInEx and mods
 ```
 
-Opzioni utili: `--port 9000`, `--game-path "/percorso/Cities Skylines II"`,
-`--steam-root /mnt/giochi/Steam`, `--prefix-path /percorso/pfx` (per Lutris/Heroic).
+Useful options: `--port 9000`, `--game-path "/path/Cities Skylines II"`,
+`--steam-root /mnt/games/Steam`, `--prefix-path /path/pfx` (for Lutris/Heroic).
 
-### Aggiornare / disinstallare
+### Update / uninstall
 
-Per aggiornare riesegui lo stesso comando di installazione (la configurazione in
-`~/.config/skyline-mm` non viene toccata). Per disinstallare:
+To update, re-run the same install command (the config in `~/.config/skyline-mm` is
+untouched). To uninstall:
 
 ```bash
 rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
@@ -71,108 +73,109 @@ rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
 
 ---
 
-## ✨ Cosa fa
+## ✨ Features
 
-| Funzione | Dettagli |
+| Feature | Details |
 |---|---|
-| **Rilevamento automatico** | Steam nativo (RPM Fusion) e **Flatpak**, librerie multiple via `libraryfolders.vdf`, gioco (appid 949230), prefisso Proton `compatdata/949230/pfx`, versione Proton da `CompatToolMapping`; le launch options sono lette dall'installazione Steam che gestisce il gioco |
-| **BepInEx con un clic** | Scarica l'ultima **BepInEx 5 win_x64** da GitHub e la installa nella cartella del gioco (CS2 è Unity Mono: serve la 5, NON la 6 IL2CPP) |
-| **Fix winhttp automatico** | Il punto critico su Proton: senza `WINEDLLOVERRIDES="winhttp=n,b" %command%` le mod non si caricano. Skyline lo scrive nelle launch options (a Steam chiuso) o te lo fa copiare |
-| **Catalogo Thunderstore** | Community `cities-skylines-ii` in tempo reale, ricerca/filtri/ordinamenti, cache 10 min + snapshot offline incluso |
-| **Installazione con dipendenze** | Risolve l'albero delle dipendenze, scarica gli zip, estrae in modo sicuro (anti path-traversal), gestisce `BepInExPack` |
-| **Profili stile Skyve** | Profili multipli (Vanilla+, Moddato, Test…), attiva/duplica/elimina, applicazione sincronizzata a `BepInEx/plugins` |
-| **Aggiornamenti** | Confronto versioni installate ↔ latest, aggiornamento singolo o massivo |
-| **Paradox Mods** | Legge `playset_config.json` / `mod_directory.json` nel prefisso, attiva playset, on/off per mod, pulizia versioni vecchie, backup automatici |
-| **Diagnostica** | 12 controlli di compatibilità con fix automatici + note Linux/Proton (ProtonDB, log, patch del gioco…) |
-| **Avvio gioco** | `steam -applaunch 949230` (o via Flatpak) direttamente dalla UI |
+| **Automatic detection** | Native Steam (RPM Fusion) and **Flatpak**, multiple libraries via `libraryfolders.vdf`, game (appid 949230), Proton prefix `compatdata/949230/pfx`, Proton version from `CompatToolMapping`; launch options are read from the Steam installation that owns the game |
+| **One-click BepInEx** | Downloads the latest **BepInEx 5 win_x64** from GitHub and installs it into the game folder (CS2 is Unity Mono: it needs 5, NOT 6 IL2CPP) |
+| **Automatic winhttp fix** | The critical bit on Proton: without `WINEDLLOVERRIDES="winhttp=n,b" %command%` mods don't load. Skyline writes it into the launch options (with Steam closed) or lets you copy it |
+| **Thunderstore catalog** | Live `cities-skylines-ii` community, search/filters/sorting, 10 min cache + bundled offline snapshot |
+| **Dependency-aware install** | Resolves the dependency tree, downloads zips, extracts safely (anti path-traversal), handles `BepInExPack` |
+| **Skyve-style profiles** | Multiple profiles (Vanilla+, Modded, Test…), enable/duplicate/delete, application synced to `BepInEx/plugins` |
+| **Updates** | Compares installed versions ↔ latest, single or bulk update |
+| **Paradox Mods** | Reads `playset_config.json` / `mod_directory.json` in the prefix, activates playsets, per-mod on/off, old version cleanup, automatic backups |
+| **Diagnostics** | 12 compatibility checks with automatic fixes + Linux/Proton notes (ProtonDB, logs, game patches…) |
+| **Game launch** | `steam -applaunch 949230` (or via Flatpak) straight from the UI |
 
-## 🧭 Prima configurazione consigliata
+## 🧭 Recommended first-time setup
 
-1. In Steam: **Proprietà di CS2 → Compatibilità → Proton Experimental** (o GE-Proton recente).
-2. **Avvia il gioco una volta** (crea il prefisso Proton) e apri **Paradox Mods** in-game (inizializza la cache locale).
-3. Apri Skyline → **Diagnostica**: premi *Installa BepInEx*, poi *Configura automaticamente* per l'override winhttp (chiudi Steam prima del fix automatico, oppure copia il testo nelle launch options a mano).
-4. Vai su **Thunderstore**, installa le mod, gestiscile in **Le mie mod** e **Profili**.
-5. **Avvia gioco** da Skyline. Se una mod non parte: `BepInEx/LogOutput.log` nella cartella del gioco.
+1. In Steam: **CS2 Properties → Compatibility → Proton Experimental** (or a recent GE-Proton).
+2. **Launch the game once** (creates the Proton prefix) and open **Paradox Mods** in-game (initializes the local cache).
+3. Open Skyline → **Diagnostics**: click *Install BepInEx*, then *Configure automatically* for the winhttp override (close Steam before the automatic fix, or copy the text into the launch options by hand).
+4. Go to **Thunderstore**, install mods, manage them in **My mods** and **Profiles**.
+5. **Launch game** from Skyline. If a mod doesn't load: `BepInEx/LogOutput.log` in the game folder.
 
-## 📁 Dove mette le cose
+## 📁 Where it stores things
 
-| Cosa | Percorso (modalità reale) |
+| Item | Path (real mode) |
 |---|---|
 | Config | `~/.config/skyline-mm/config.json` |
-| Profili e mod | `~/.local/share/skyline-mm/profiles/<profilo>/plugins/` |
-| Cache catalogo | `~/.cache/skyline-mm/catalog.json` |
-| App installata | `~/.local/share/skyline/` |
-| Mod applicate al gioco | `<libreria>/steamapps/common/Cities Skylines II/BepInEx/plugins/` |
-| Manifest cartelle gestite | `BepInEx/plugins/.skyline-managed.json` |
-| Playset Paradox | `<pfx>/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/` |
+| Profiles and mods | `~/.local/share/skyline-mm/profiles/<profile>/plugins/` |
+| Catalog cache | `~/.cache/skyline-mm/catalog.json` |
+| Installed app | `~/.local/share/skyline/` |
+| Mods applied to the game | `<library>/steamapps/common/Cities Skylines II/BepInEx/plugins/` |
+| Managed folders manifest | `BepInEx/plugins/.skyline-managed.json` |
+| Paradox playset | `<pfx>/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods/` |
 
-**Garanzia di sicurezza**: l'applicazione di un profilo rimuove *solo* le cartelle elencate
-nel manifest `.skyline-managed.json`. Qualsiasi mod aggiunta manualmente è intoccabile.
-Ogni scrittura su file Steam/Paradox crea prima un backup `.bak-<timestamp>`.
+**Safety guarantee**: applying a profile only removes folders listed in the
+`.skyline-managed.json` manifest. Any manually added mod is untouched.
+Every write to Steam/Paradox files first creates a `.bak-<timestamp>` backup.
 
-## ⚠️ Note importanti
+## ⚠️ Important notes
 
-- **Playset Paradox**: sono sincronizzati col server Paradox all'avvio del gioco; le modifiche
-  locali di Skyline possono essere sovrascritte dalla sync in-game (i backup `.bak` ti coprono).
-  Lo schema dei JSON può cambiare con le patch: se non viene riconosciuto, Skyline lo mostra
-  in sola lettura invece di scrivere alla cieca.
-- **Steam chiuso** quando usi il fix automatico delle launch options: Steam riscrive
-  `localconfig.vdf` all'uscita e annullerebbe la modifica.
-- **Dopo una patch di CS2** aggiorna le mod codice: DLL vecchie possono crashare il gioco.
-- Evita doppioni tra Thunderstore e Paradox Mods della stessa mod.
+- **Paradox playsets**: they are synced with the Paradox server when the game starts; local
+  Skyline changes may be overwritten by in-game sync (the `.bak` backups have you covered).
+  The JSON schema may change with patches: if unrecognized, Skyline shows it read-only
+  instead of writing blindly.
+- **Close Steam** when using the automatic launch options fix: Steam rewrites
+  `localconfig.vdf` on exit and would revert the change.
+- **After a CS2 patch** update code mods: old DLLs can crash the game.
+- Avoid duplicates between Thunderstore and Paradox Mods of the same mod.
 
-## 🗂️ Struttura del progetto
+## 🗂️ Project structure
 
 ```
 SkyintheLine/
 ├── skyline.py              # entrypoint
-├── start-fedora.sh         # avvio rapido dal sorgente
-├── install.sh              # installer (copia in ~/.local/share/skyline + comando `skyline`)
-├── assets/icon.svg         # icona
+├── start-fedora.sh         # quick start from source
+├── install.sh              # installer (copies to ~/.local/share/skyline + `skyline` command)
+├── assets/icon.svg         # icon
 ├── app/
-│   ├── server.py           # HTTP server + API JSON (solo stdlib)
-│   ├── config.py           # contesto/config (reale o demo)
-│   ├── steam.py            # rilevamento Steam/Proton/launch options
-│   ├── vdf.py              # parser Valve KeyValues + scrittura chirurgica
-│   ├── bepinex.py          # installazione BepInEx da GitHub
-│   ├── thunderstore.py     # catalogo, dipendenze, install/update
-│   ├── profiles.py         # profili + applicazione manifest-tracked
-│   ├── paradox.py          # playset e cache Paradox nel prefisso
-│   ├── diagnostics.py      # controlli compatibilità + fix
-│   ├── demo.py             # ambiente demo realistico
+│   ├── server.py           # HTTP server + JSON API (stdlib only)
+│   ├── config.py           # context/config (real or demo)
+│   ├── steam.py            # Steam/Proton/launch options detection
+│   ├── vdf.py              # Valve KeyValues parser + surgical writes
+│   ├── bepinex.py          # BepInEx install from GitHub
+│   ├── thunderstore.py     # catalog, dependencies, install/update
+│   ├── profiles.py         # profiles + manifest-tracked application
+│   ├── paradox.py          # Paradox playsets and cache in the prefix
+│   ├── diagnostics.py      # compatibility checks + fixes
+│   ├── demo.py             # realistic demo environment
 │   └── util.py
-├── static/                 # UI web (vanilla JS, nessuna dipendenza)
-├── tests/test_regressions.py  # test (solo stdlib): python3 tests/test_regressions.py
-└── data/catalog_snapshot.json  # catalogo offline di fallback (dati reali)
+├── static/                 # web UI (vanilla JS, no dependencies)
+├── tests/test_regressions.py  # tests (stdlib only): python3 tests/test_regressions.py
+└── data/catalog_snapshot.json  # offline fallback catalog (real data)
 ```
 
-## 🆕 Novità v0.2.0
+## 🆕 What's new in v0.2.0
 
-- **Rilevamento launch options multi-account corretto**: legge `userdata/<SteamID64>/config/localconfig.vdf` (configurazione per-account, quella che conta davvero) con fallback a `config/config.vdf` globale; gli account senza blocco proprio ereditano quello globale. Risolto il falso positivo «Override winhttp MANCANTE» quando l'override era già configurato su un altro account.
-- **Fix automatico affidabile**: crea il blocco `apps/949230` se manca, aggiorna la chiave esistente senza toccare le altre app (bug: prima il fix falliva sempre su chiave già presente), backup `.bak` e rilettura verificata.
-- **Diagnostica winhttp**: nuovo riepilogo per sorgente — quale account/file ha quale valore, con badge «usato da Skyline» e spiegazione del perché.
-- **Selettore account Steam** in Impostazioni (launch options): lascia «Automatico» o forza un account specifico.
-- **Config Steam isolata per installazione**: RPM e Flatpak non si contaminano; i blocchi omonimi di WebStorage e shader cache non vengono scambiati per le impostazioni di avvio del gioco.
-- **UI responsive**: layout utilizzabile da 375px in su, target touch ≥44px, focus visibile, rispetto di `prefers-reduced-motion`.
-- Versione dell'app visibile in interfaccia; diagnostica Paradox: riepilogo JSON grezzo funzionante; avvio demo più robusto.
+- **Correct multi-account launch options detection**: reads `userdata/<SteamID64>/config/localconfig.vdf` (the per-account config that actually matters) with fallback to the global `config/config.vdf`; accounts without their own block inherit the global one. Fixed the false positive "winhttp override MISSING" when the override was already configured on another account.
+- **Reliable automatic fix**: creates the `apps/949230` block if missing, updates the existing key without touching other apps (bug: the fix always failed when the key already existed), `.bak` backup and verified re-read.
+- **winhttp diagnostics**: new per-source summary — which account/file has which value, with a "used by Skyline" badge and an explanation of why.
+- **Steam account selector** in Settings (launch options): leave "Automatic" or force a specific account.
+- **Steam config isolated per installation**: RPM and Flatpak don't contaminate each other; same-named WebStorage and shader cache blocks are not mistaken for the game's launch settings.
+- **Responsive UI**: layout usable from 375px up, touch targets ≥44px, visible focus, `prefers-reduced-motion` respected.
+- App version visible in the UI; Paradox diagnostics: working raw JSON summary; more robust demo startup.
 
 ## 🔧 Troubleshooting
 
-| Problema | Soluzione |
+| Problem | Solution |
 |---|---|
-| Le mod non si caricano | Launch options: `WINEDLLOVERRIDES="winhttp=n,b" %command%` (Diagnostica → fix) |
-| BepInEx non parte | Serve la **5.x win_x64**, non la 6. Reinstalla dalla Diagnostica |
-| Crash dopo patch del gioco | Aggiorna le mod (Le mie mod → Aggiorna tutte) o disattivale una a una |
-| Gioco non parte con Proton | Prova Proton Experimental / GE-Proton; verifica i file di gioco; guarda ProtonDB |
-| Log delle mod | `BepInEx/LogOutput.log` nella cartella del gioco |
-| Log di Proton | `PROTON_LOG=1 %command%` → `~/steam-949230.log` |
-| Libreria su altro disco | Impostazioni → override percorsi (o `--steam-root`) |
-| Comando `skyline` non trovato | `~/.local/bin` non è nel PATH: usa `~/.local/bin/skyline` o aggiungilo al PATH |
+| Mods don't load | Launch options: `WINEDLLOVERRIDES="winhttp=n,b" %command%` (Diagnostics → fix) |
+| BepInEx doesn't start | It needs **5.x win_x64**, not 6. Reinstall from Diagnostics |
+| Crash after a game patch | Update mods (My mods → Update all) or disable them one by one |
+| Game won't start with Proton | Try Proton Experimental / GE-Proton; verify game files; check ProtonDB |
+| Mod log | `BepInEx/LogOutput.log` in the game folder |
+| Proton log | `PROTON_LOG=1 %command%` → `~/steam-949230.log` |
+| Library on another drive | Settings → path overrides (or `--steam-root`) |
+| `skyline` command not found | `~/.local/bin` is not in your PATH: use `~/.local/bin/skyline` or add it to PATH |
 
-## 🤝 Contribuire
+## 🤝 Contributing
 
-Usa le **GitHub Issues** per segnalare problemi o proporre funzionalità; le **Discussions**
-sono aperte per domande e idee sul progetto. I test si eseguono con:
+Use **GitHub Issues** to report problems or suggest features; **Discussions** are open for
+questions and project ideas. Translations of this page are welcome (see [README.it.md](README.it.md)).
+Run the tests with:
 
 ```bash
 python3 tests/test_regressions.py
@@ -180,4 +183,4 @@ python3 tests/test_regressions.py
 
 ---
 
-*Skyline v0.2.0 — fatto per giocare su Fedora senza impazzire con Wine. 🐧*
+*Skyline v0.2.0 — made to play on Fedora without fighting Wine. 🐧*
