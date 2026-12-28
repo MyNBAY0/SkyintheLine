@@ -6,6 +6,7 @@ import re
 import struct
 import zipfile
 from pathlib import Path
+from .i18n import t
 from .util import backup_file, download, log_event, read_json, safe_extract_zip, write_json
 
 GH_LATEST = "https://api.github.com/repos/BepInEx/BepInEx/releases/latest"
@@ -79,27 +80,27 @@ def status(game_path):
     return out
 
 
-def install(game_path):
+def install(game_path, lang="it"):
     g = Path(game_path).resolve()
     if not g.is_dir():
-        raise RuntimeError("Cartella del gioco non trovata")
+        raise RuntimeError(t(lang, "Cartella del gioco non trovata"))
     rel = json.loads(download(GH_LATEST, timeout=30))
     tag = str(rel.get("tag_name", "")).lstrip("v")
     if not re.match(r"^5\.\d+\.\d+", tag) or rel.get("prerelease"):
-        raise RuntimeError("Release BepInEx 5 stabile non disponibile; installazione annullata")
+        raise RuntimeError(t(lang, "Release BepInEx 5 stabile non disponibile; installazione annullata"))
     asset = next((a for a in rel.get("assets", []) if re.fullmatch(r'BepInEx_win_x64_5\.[\d.]+\.zip', a.get("name", ""))), None)
     if not asset:
-        raise RuntimeError("Asset BepInEx 5 win_x64 non trovato")
+        raise RuntimeError(t(lang, "Asset BepInEx 5 win_x64 non trovato"))
     data = download(asset["browser_download_url"], timeout=120)
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         bad = zf.testzip()
         if bad:
-            raise RuntimeError(f"Archivio BepInEx corrotto: {bad}")
+            raise RuntimeError(t(lang, "Archivio BepInEx corrotto: {bad}", bad=bad))
         # Validate the entire archive BEFORE overwriting any game file.
         for name in zf.namelist():
             target = (g / name).resolve()
             if target != g and g not in target.parents:
-                raise RuntimeError("Percorso non sicuro nell'archivio BepInEx")
+                raise RuntimeError(t(lang, "Percorso non sicuro nell'archivio BepInEx"))
         if (g / "doorstop_config.ini").exists():
             backup_file(g / "doorstop_config.ini")
         safe_extract_zip(zf, g)
@@ -114,4 +115,4 @@ def ensure(ctx, d):
     st = status(d.get("game_path"))
     if st["installed"]:
         return st["version"], False
-    return install(d["game_path"]), True
+    return install(d["game_path"], lang=ctx.lang), True

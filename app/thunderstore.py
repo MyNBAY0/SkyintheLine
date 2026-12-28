@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 from . import bepinex, profiles
+from .i18n import t
 from .util import (download, human_size, log_event, read_json, safe_extract_zip,
                    safe_rmtree, write_json)
 
@@ -81,7 +82,7 @@ def catalog(ctx, force=False):
                     "count": len(snap["packages"])}
             _MEM.update(packages=snap["packages"], meta=meta)
             return snap["packages"], meta
-        raise RuntimeError(f"Catalogo non disponibile: {e}")
+        raise RuntimeError(t(ctx.lang, "Catalogo non disponibile: {error}", error=e))
 
 
 def get_pkg(pkgs, full_name):
@@ -125,7 +126,7 @@ def install(ctx, profile_slug, full_name, version=None):
     from . import steam as steam_mod
     pkgs, _ = catalog(ctx)
     if get_pkg(pkgs, full_name) is None:
-        raise RuntimeError(f"Pacchetto non trovato: {full_name}")
+        raise RuntimeError(t(ctx.lang, "Pacchetto non trovato: {name}", name=full_name))
     d = steam_mod.detect(ctx)
     mods = profiles.load_mods(ctx, profile_slug)
     report = {"installed": [], "skipped": [], "bepinex": None, "warnings": []}
@@ -167,7 +168,7 @@ def install(ctx, profile_slug, full_name, version=None):
 def remove(ctx, profile_slug, full_name):
     mods = profiles.load_mods(ctx, profile_slug)
     if full_name not in mods:
-        raise RuntimeError("Mod non presente nel profilo")
+        raise RuntimeError(t(ctx.lang, "Mod non presente nel profilo"))
     dependents = [fn for fn, m in mods.items()
                   if fn != full_name and any(dep.rsplit("-", 1)[0] == full_name for dep in m.get("deps", []))]
     dest = profiles.profile_dir(ctx, profile_slug) / "plugins" / full_name
@@ -184,7 +185,7 @@ def update(ctx, profile_slug, full_name):
     mods = profiles.load_mods(ctx, profile_slug)
     old = mods.get(full_name)
     if not old:
-        raise RuntimeError("Mod non presente nel profilo")
+        raise RuntimeError(t(ctx.lang, "Mod non presente nel profilo"))
     was_enabled = old.get("enabled", True)
     rep = install(ctx, profile_slug, full_name)
     mods = profiles.load_mods(ctx, profile_slug)
@@ -198,7 +199,7 @@ def update(ctx, profile_slug, full_name):
 def set_enabled(ctx, profile_slug, full_name, enabled):
     mods = profiles.load_mods(ctx, profile_slug)
     if full_name not in mods:
-        raise RuntimeError("Mod non presente nel profilo")
+        raise RuntimeError(t(ctx.lang, "Mod non presente nel profilo"))
     mods[full_name]["enabled"] = bool(enabled)
     profiles.save_mods(ctx, profile_slug, mods)
     profiles.maybe_auto_apply(ctx)

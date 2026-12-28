@@ -1,6 +1,7 @@
 """Contesto applicativo: percorsi (reali o demo), config persistente, profilo attivo."""
 from pathlib import Path
 
+from .i18n import normalize
 from .util import read_json, write_json
 
 DEFAULTS = {
@@ -10,6 +11,7 @@ DEFAULTS = {
     "steam_account_id": None,
     "auto_apply": True,
     "active_profile": "default",
+    "language": "it",
 }
 
 
@@ -43,3 +45,7 @@ class Ctx:
     @property
     def active_profile(self):
         return self.config.get("active_profile") or "default"
+
+    @property
+    def lang(self):
+        return normalize(self.config.get("language"))

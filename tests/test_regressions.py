@@ -247,6 +247,40 @@ def test_vdf_app_entries_ignores_webstorage_and_shadercache(tmp):
     )
 
 
+def test_i18n_catalogs():
+    import json
+    import re
+    from app import i18n
+    root = Path(__file__).resolve().parent.parent
+    base = root / "static" / "locales"
+    it = json.loads((base / "it.json").read_text(encoding="utf-8"))
+    assert it, "catalogo italiano vuoto"
+    ph = re.compile(r"\{(\w+)\}")
+    tags = re.compile(r"</?(?:code|b|br)\b[^>]*>|&lt;|&gt;")
+    for lang in i18n.LANGS:
+        path = base / f"{lang}.json"
+        assert path.is_file(), f"manca {path.name}"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        assert set(data) == set(it), f"chiavi diverse in {lang}: {set(it) ^ set(data)}"
+        for k, v in data.items():
+            assert isinstance(v, str) and v.strip(), f"valore vuoto in {lang}: {k!r}"
+            assert set(ph.findall(v)) == set(ph.findall(it[k])), f"placeholder diversi in {lang}: {k!r}"
+            assert set(tags.findall(v)) == set(tags.findall(it[k])), f"tag HTML diversi in {lang}: {k!r}"
+    assert i18n.normalize("xx") == "it" and i18n.normalize("de") == "de"
+    assert i18n.t("en", "Profilo «{name}» creato", name="Test").count("Test") == 1
+    assert i18n.t("it", "Gioco non trovato") == "Gioco non trovato"
+    assert i18n.t("en", "Gioco non trovato") != "Gioco non trovato"
+    # Every literal key used through t("...") / t(L, "...") must exist in the canonical catalog.
+    js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    used = {json.loads('"' + m + '"') for m in re.findall(r'\bt\(\s*"((?:[^"\\]|\\.)*)"', js)}
+    for f in (root / "app").glob("*.py"):
+        src = f.read_text(encoding="utf-8")
+        used |= {json.loads('"' + m + '"') for m in
+                 re.findall(r'\bt\((?:L|lang|ctx\.lang),\s*"((?:[^"\\]|\\.)*)"', src)}
+    missing = used - set(it)
+    assert not missing, f"chiavi i18n mancanti da it.json: {sorted(missing)}"
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="skyline-tests-"))
     old_home = os.environ.get("HOME")

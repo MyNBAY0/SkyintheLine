@@ -6,6 +6,7 @@ vengono salvate con backup .bak e possono essere sovrascritte dalla sync in-game
 import re
 from pathlib import Path
 
+from .i18n import t
 from .util import (backup_file, dir_size, human_size, log_event, read_json,
                    safe_rmtree, write_json)
 
@@ -115,7 +116,7 @@ def _subscribed(cache):
 def overview(ctx, d):
     base = locate(d)
     if base is None or not cache_dir(base).is_dir():
-        return {"present": False, "writable": False, "playsets": [], "total_size_h": "0 B", "reason": "Cache Paradox non inizializzata: avvia il gioco e apri Paradox Mods almeno una volta."}
+        return {"present": False, "writable": False, "playsets": [], "total_size_h": "0 B", "reason": t(ctx.lang, "Cache Paradox non inizializzata: avvia il gioco e apri Paradox Mods almeno una volta.")}
     cache = cache_dir(base)
     pd = read_json(cache / "playset_config.json")
     md = read_json(cache / "mod_directory.json")
@@ -142,7 +143,7 @@ def overview(ctx, d):
     return {
         "present": True, "path": str(cache), "schema_known": known,
         "writable": bool(ctx.demo and known),
-        "write_reason": "Ambiente demo" if ctx.demo else "Schema Paradox non verificato sul tuo gioco: sola lettura per evitare di corrompere i playset. Servono campioni anonimi dei file per abilitare le modifiche.",
+        "write_reason": t(ctx.lang, "Ambiente demo") if ctx.demo else t(ctx.lang, "Schema Paradox non verificato sul tuo gioco: sola lettura per evitare di corrompere i playset. Servono campioni anonimi dei file per abilitare le modifiche."),
         "file_count": sum(s["file_count"] for s in sub),
         "playsets": playsets, "active_id": active,
         "subscribed": sub, "total_size": sum(s["size"] for s in sub),
@@ -156,24 +157,24 @@ def overview(ctx, d):
 def _load_pd(ctx, d):
     base = locate(d)
     if base is None:
-        raise RuntimeError("Cache Paradox Mods non trovata nel prefisso")
+        raise RuntimeError(t(ctx.lang, "Cache Paradox Mods non trovata nel prefisso"))
     cache = cache_dir(base)
     f = cache / "playset_config.json"
     pd = read_json(f)
     if not isinstance(pd, dict):
-        raise RuntimeError("playset_config.json assente o non leggibile")
+        raise RuntimeError(t(ctx.lang, "playset_config.json assente o non leggibile"))
     return f, pd
 
 
 def set_active(ctx, d, playset_id):
     if not ctx.demo:
-        raise RuntimeError("Scrittura Paradox disabilitata: schema locale non ancora verificato")
+        raise RuntimeError(t(ctx.lang, "Scrittura Paradox disabilitata: schema locale non ancora verificato"))
     f, pd = _load_pd(ctx, d)
     playsets, active, known = _extract_playsets(pd)
     if not known:
-        raise RuntimeError("Schema playset_config.json non riconosciuto: modifica manuale consigliata")
+        raise RuntimeError(t(ctx.lang, "Schema playset_config.json non riconosciuto: modifica manuale consigliata"))
     if playset_id not in [p["id"] for p in playsets]:
-        raise RuntimeError("Playset inesistente")
+        raise RuntimeError(t(ctx.lang, "Playset inesistente"))
     key = next((k for k in ACTIVE_KEYS if k in pd), "activePlaysetId")
     old = pd.get(key)
     pd[key] = int(playset_id) if isinstance(old, int) else playset_id
@@ -185,14 +186,14 @@ def set_active(ctx, d, playset_id):
 
 def toggle_mod(ctx, d, playset_id, mod_id):
     if not ctx.demo:
-        raise RuntimeError("Scrittura Paradox disabilitata: schema locale non ancora verificato")
+        raise RuntimeError(t(ctx.lang, "Scrittura Paradox disabilitata: schema locale non ancora verificato"))
     f, pd = _load_pd(ctx, d)
     playsets, _, known = _extract_playsets(pd)
     if not known:
-        raise RuntimeError("Schema playset_config.json non riconosciuto")
+        raise RuntimeError(t(ctx.lang, "Schema playset_config.json non riconosciuto"))
     key = next((k for k in PLAYSET_KEYS if isinstance(pd.get(k), list)), None)
     if key is None:
-        raise RuntimeError("Lista playset non trovata nel file")
+        raise RuntimeError(t(ctx.lang, "Lista playset non trovata nel file"))
     for ps in pd[key]:
         pid = str(ps.get("id") or ps.get("playsetId") or ps.get("playsetID") or "")
         if pid != str(playset_id):
@@ -218,16 +219,16 @@ def toggle_mod(ctx, d, playset_id, mod_id):
             backup_file(f)
             write_json(f, pd)
             return {"id": str(mod_id), "enabled": new}
-    raise RuntimeError("Mod o playset non trovati nel file")
+    raise RuntimeError(t(ctx.lang, "Mod o playset non trovati nel file"))
 
 
 def cleanup(ctx, d):
     if not ctx.demo:
-        raise RuntimeError("Pulizia cache disabilitata: impossibile verificare le referenze Paradox; nessun file eliminato")
+        raise RuntimeError(t(ctx.lang, "Pulizia cache disabilitata: impossibile verificare le referenze Paradox; nessun file eliminato"))
     """Rimuove versioni vecchie di mod non più referenziate dai playset."""
     base = locate(d)
     if base is None:
-        raise RuntimeError("Cache Paradox Mods non trovata")
+        raise RuntimeError(t(ctx.lang, "Cache Paradox Mods non trovata"))
     cache = cache_dir(base)
     pd_text = ""
     try:

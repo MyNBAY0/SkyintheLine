@@ -5,6 +5,7 @@ import shutil
 import time
 from pathlib import Path
 
+from .i18n import t
 from .util import (log_event, read_json, safe_rmtree, slugify, write_json)
 
 MANAGED = ".skyline-managed.json"
@@ -57,7 +58,7 @@ def create(ctx, name, slug=None):
 
 def delete(ctx, slug):
     if slug == ctx.active_profile:
-        raise RuntimeError("Non puoi eliminare il profilo attivo: attivane un altro prima")
+        raise RuntimeError(t(ctx.lang, "Non puoi eliminare il profilo attivo: attivane un altro prima"))
     safe_rmtree(profile_dir(ctx, slug), ctx.profiles_dir)
     log_event("profile", f"Eliminato profilo '{slug}'")
 
@@ -65,7 +66,7 @@ def delete(ctx, slug):
 def duplicate(ctx, slug, new_name):
     src = profile_dir(ctx, slug)
     if not src.exists():
-        raise RuntimeError("Profilo sorgente inesistente")
+        raise RuntimeError(t(ctx.lang, "Profilo sorgente inesistente"))
     new_slug = create(ctx, new_name)
     dst = profile_dir(ctx, new_slug)
     shutil.copytree(src / "plugins", dst / "plugins", dirs_exist_ok=True)
@@ -76,7 +77,7 @@ def duplicate(ctx, slug, new_name):
 
 def activate(ctx, slug):
     if not profile_dir(ctx, slug).exists():
-        raise RuntimeError("Profilo inesistente")
+        raise RuntimeError(t(ctx.lang, "Profilo inesistente"))
     ctx.config["active_profile"] = slug
     ctx.save()
     log_event("profile", f"Attivato profilo '{slug}'")
@@ -96,7 +97,7 @@ def apply(ctx):
     from . import steam as steam_mod
     d = steam_mod.detect(ctx)
     if not d["game_exists"]:
-        raise RuntimeError("Gioco non trovato: impossibile applicare il profilo")
+        raise RuntimeError(t(ctx.lang, "Gioco non trovato: impossibile applicare il profilo"))
     plugins = Path(d["game_path"]) / "BepInEx" / "plugins"
     plugins.mkdir(parents=True, exist_ok=True)
     marker = read_json(plugins / MANAGED, {}) or {}
@@ -127,7 +128,7 @@ def sync_state(ctx, d=None):
     from . import steam as steam_mod
     d = d or steam_mod.detect(ctx)
     if not d["game_exists"]:
-        return {"in_sync": False, "reason": "gioco non trovato", "managed": [], "expected": []}
+        return {"in_sync": False, "reason": t(ctx.lang, "gioco non trovato"), "managed": [], "expected": []}
     plugins = Path(d["game_path"]) / "BepInEx" / "plugins"
     marker = read_json(plugins / MANAGED, {}) or {}
     mods = load_mods(ctx, ctx.active_profile)

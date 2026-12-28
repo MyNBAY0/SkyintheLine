@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import bepinex, demo, diagnostics, paradox, profiles, steam, thunderstore
 from . import __version__
+from .i18n import normalize, t
 from .util import LOCK, LOG, log_event
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -43,6 +44,7 @@ def make_handler(ctx):
             "paradox_playsets": len(pdx.get("playsets", [])),
             "catalog_meta": thunderstore._MEM.get("meta"),
             "auto_apply": ctx.config.get("auto_apply", True),
+            "language": ctx.lang,
         }
 
     # ---------- API ----------
@@ -164,10 +166,10 @@ def make_handler(ctx):
         d = steam.detect(ctx)
         if ctx.demo:
             log_event("launch", "Avvio del gioco simulato (modalità demo)")
-            return {"simulated": True, "msg": "Avvio simulato: in modalità reale parte steam -applaunch 949230"}
+            return {"simulated": True, "msg": t(ctx.lang, "Avvio simulato: in modalità reale parte steam -applaunch 949230")}
         cmd = steam.launch_command(d)
         if cmd is None:
-            raise RuntimeError("Comando steam non trovato nel PATH")
+            raise RuntimeError(t(ctx.lang, "Comando steam non trovato nel PATH"))
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         log_event("launch", f"Avviato: {' '.join(cmd)}")
@@ -186,6 +188,8 @@ def make_handler(ctx):
             ctx.config["steam_account_id"] = (body["steam_account_id"] or "").strip() or None
         if "auto_apply" in body:
             ctx.config["auto_apply"] = bool(body["auto_apply"])
+        if "language" in body:
+            ctx.config["language"] = normalize(body["language"])
         ctx.save()
         log_event("settings", "Impostazioni salvate")
         return {"config": ctx.config, "detect": steam.detect(ctx)}
@@ -197,7 +201,7 @@ def make_handler(ctx):
     @route("POST", r"/api/demo/reseed")
     def api_reseed(q, body):
         if not ctx.demo:
-            raise RuntimeError("Disponibile solo in modalità demo")
+            raise RuntimeError(t(ctx.lang, "Disponibile solo in modalità demo"))
         demo.seed(ctx, force=True)
         return {"reseeded": True}
 
@@ -227,7 +231,7 @@ def make_handler(ctx):
                             raise ValueError("body troppo grande")
                         body = json.loads(self.rfile.read(n) or b"{}")
                     except Exception:
-                        return self._send(400, {"ok": False, "error": "JSON non valido"})
+                        return self._send(400, {"ok": False, "error": t(ctx.lang, "JSON non valido")})
                 for m, pat, fn in routes:
                     if m == method and pat.match(path):
                         try:
@@ -240,7 +244,7 @@ def make_handler(ctx):
                         except Exception as e:
                             traceback.print_exc()
                             return self._send(400, {"ok": False, "error": str(e)})
-                return self._send(404, {"ok": False, "error": "endpoint inesistente"})
+                return self._send(404, {"ok": False, "error": t(ctx.lang, "endpoint inesistente")})
             # statici
             rel = "index.html" if path in ("/", "") else path.lstrip("/")
             f = (STATIC / rel).resolve()
