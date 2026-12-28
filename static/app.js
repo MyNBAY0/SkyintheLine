@@ -325,7 +325,7 @@ async function pageDashboard(page, token) {
         <button class="quick-action" data-action="goto" data-page="paradox"><span class="qa-ic">${icon("cloud", 16)}</span><span>${esc(t("Playset Paradox"))}</span></button>
         <button class="quick-action" data-action="goto" data-page="diagnostics"><span class="qa-ic">${icon("terminal", 16)}</span><span>${esc(t("Log di runtime BepInEx"))}</span></button>
       </div>
-      ${st.mode === "demo" ? `<p class="small muted demo-note">${icon("info", 13)} ${t("Modalità demo: Steam, gioco e prefisso sono simulati in <code>demo-root/</code>, ma BepInEx e le mod installate sono reali. Sul tuo Fedora avvia <code>python3 skyline.py</code> senza <code>--demo</code>.")}</p>` : ""}
+      ${st.mode === "demo" ? `<p class="small muted demo-note">${icon("info", 13)} <span>${t("Modalità demo: Steam, gioco e prefisso sono simulati in <code>demo-root/</code>, ma BepInEx e le mod installate sono reali. Sul tuo Fedora avvia <code>python3 skyline.py</code> senza <code>--demo</code>.")}</span></p>` : ""}
     </div>
     <div class="card">
       <h3>${icon("folder", 17)} ${esc(t("Registro attività"))}</h3>

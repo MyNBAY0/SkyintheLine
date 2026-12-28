@@ -7,7 +7,7 @@
 :root{
   --bg:#0a1215; --bg-deep:#070d10; --panel:#101b1f; --panel2:#15252a; --panel3:#1b3037;
   --border:#1f353c; --border2:#2d4a53;
-  --text:#f2eee3; --muted:#a4b5b0; --muted2:#708782;
+  --text:#f2eee3; --muted:#a4b5b0; --muted2:#829792;
   --accent:#f4b860; --accent2:#ffd28a; --accent-deep:#8a5a1f; --accent-ink:#1a1207;
   --teal:#5bd3bb; --ok:#79d6a6; --warn:#f4b860; --err:#f07f74; --info:#93b8ff;
   --hero-glow:#f4b860; --sky-bld:#15272d; --sky-ink:#0a1215;
@@ -20,7 +20,7 @@
 :root[data-theme="light"]{
   --bg:#f2ede2; --bg-deep:#e9e2d3; --panel:#fbf7ee; --panel2:#f4ecdd; --panel3:#ece2cf;
   --border:#d9cfbd; --border2:#c4b79f;
-  --text:#1c2a2b; --muted:#586966; --muted2:#7c8b86;
+  --text:#1c2a2b; --muted:#586966; --muted2:#5f716c;
   --accent:#b35f0d; --accent2:#8f4a06; --accent-deep:#d98a2b; --accent-ink:#fff8ec;
   --teal:#0d7e6b; --ok:#177a4c; --warn:#a76106; --err:#b33027; --info:#3559b5;
   --hero-glow:#d98a2b; --sky-bld:#d9cfbd; --sky-ink:#f2ede2;
@@ -45,6 +45,7 @@ body{
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 code,.mono{font-family:var(--font-mono);font-size:.9em}
+p code,.note-card code,.demo-note code{font-family:var(--font-mono);font-size:.88em;color:var(--accent);background:var(--panel2);border:1px solid var(--border);border-radius:2px;padding:1px 5px}
 h1,h2,h3,.logo-name,.hero-title,.stat-value,.profile-name,.detail-title,.modal h3{font-family:var(--font-display);letter-spacing:-.015em}
 button{font-family:inherit}
 ::selection{background:var(--accent);color:var(--accent-ink)}
@@ -229,7 +230,7 @@ select.input option{background:var(--panel);color:var(--text)}
 .mod-meta{display:flex;gap:10px;font-family:var(--font-mono);font-size:10.8px;color:var(--muted2);flex-wrap:wrap}
 .mod-meta span{display:inline-flex;align-items:center;gap:4px}
 .mod-actions{margin-left:auto}
-.installed-tag{position:absolute;top:12px;right:22px}
+.installed-tag{position:static;align-self:flex-end;margin-bottom:-2px}
 .grid-more{grid-column:1/-1;text-align:center;padding:8px}
 
 /* ---------- righe mod installate / paradox ---------- */
@@ -408,10 +409,10 @@ details.raw pre{background:var(--bg-deep);border:1px solid var(--border);border-
   .sidebar{padding:18px 10px 14px}
   .logo{justify-content:center;padding:4px 0 14px}
   .logo-text{display:none}
-  .rail-line{left:50%;margin-left:-1px;top:10px;bottom:10px}
+  .rail-line,.nav-item::before{display:none}
   .nav-item span,.nav-badge,.sidebar-foot .ver,.pp-label{display:none}
-  .nav-item{justify-content:center;padding:12px 0;min-height:44px}
-  .nav-item::before{left:50%;margin-left:-5px;top:4px}
+  #nav{gap:4px}
+  .nav-item{justify-content:center;padding:10px 0;min-height:44px;border-radius:4px}
   .sidebar-foot{align-items:center}
   .mode-pill{padding:4px 6px;font-size:0}
   .mode-pill svg{margin:0}
