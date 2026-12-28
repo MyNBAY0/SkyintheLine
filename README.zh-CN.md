@@ -49,7 +49,7 @@ cd SkyintheLine
 只想在未安装 CS2 的情况下体验界面？
 
 ```bash
-skyline --demo --no-browser   # demo environment: fake Steam, real BepInEx and mods
+./start-fedora.sh --demo --no-browser   # demo environment: fake Steam, real BepInEx and mods
 ```
 
 实用选项：`--port 9000`、`--game-path "/path/Cities Skylines II"`、`--steam-root /mnt/games/Steam`、`--prefix-path /path/pfx`（用于 Lutris/Heroic）。
@@ -78,7 +78,7 @@ rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
 | **Skyve 风格配置档** | 多个配置档（Vanilla+、Modded、Test…），启用/复制/删除，应用时同步到 `BepInEx/plugins` |
 | **更新** | 比较已安装版本 ↔ 最新版本，支持单个或批量更新 |
 | **Paradox Mods** | 读取前缀中的 `playset_config.json` / `mod_directory.json`，激活 playset，逐个模组开/关，清理旧版本，自动备份 |
-| **诊断** | 12 项兼容性检查及自动修复 + Linux/Proton 说明（ProtonDB、日志、游戏更新…） |
+| **诊断** | 13 项兼容性检查及自动修复 + Linux/Proton 说明（ProtonDB、日志、游戏更新…） |
 | **启动游戏** | 直接从界面执行 `steam -applaunch 949230`（或通过 Flatpak） |
 
 ## 🧭 推荐首次设置
@@ -160,7 +160,7 @@ SkyintheLine/
 
 ## 🤝 参与贡献
 
-使用 **GitHub Issues** 报告问题或建议功能；**Discussions** 开放用于提问和项目想法。欢迎翻译此页面（参见 [README.it.md](README.it.md)）。
+使用 **GitHub Issues** 报告问题或建议功能。欢迎翻译此页面。
 运行测试：
 
 ```bash

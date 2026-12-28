@@ -54,7 +54,7 @@ cd SkyintheLine
 Vuoi solo provare l'interfaccia senza avere CS2 installato?
 
 ```bash
-skyline --demo --no-browser   # ambiente demo: Steam finto, BepInEx e mod VERE
+./start-fedora.sh --demo --no-browser   # ambiente demo: Steam finto, BepInEx e mod VERE
 ```
 
 Opzioni utili: `--port 9000`, `--game-path "/percorso/Cities Skylines II"`,
@@ -85,7 +85,7 @@ rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
 | **Profili stile Skyve** | Profili multipli (Vanilla+, Moddato, Test…), attiva/duplica/elimina, applicazione sincronizzata a `BepInEx/plugins` |
 | **Aggiornamenti** | Confronto versioni installate ↔ latest, aggiornamento singolo o massivo |
 | **Paradox Mods** | Legge `playset_config.json` / `mod_directory.json` nel prefisso, attiva playset, on/off per mod, pulizia versioni vecchie, backup automatici |
-| **Diagnostica** | 12 controlli di compatibilità con fix automatici + note Linux/Proton (ProtonDB, log, patch del gioco…) |
+| **Diagnostica** | 13 controlli di compatibilità con fix automatici + note Linux/Proton (ProtonDB, log, patch del gioco…) |
 | **Avvio gioco** | `steam -applaunch 949230` (o via Flatpak) direttamente dalla UI |
 
 ## 🧭 Prima configurazione consigliata
@@ -173,9 +173,8 @@ SkyintheLine/
 
 ## 🤝 Contribuire
 
-Usa le **GitHub Issues** per segnalare problemi o proporre funzionalità; le **Discussions**
-sono aperte per domande e idee sul progetto. Le traduzioni di questa pagina sono benvenute
-(vedi [README.md](README.md)). I test si eseguono con:
+Usa le **GitHub Issues** per segnalare problemi o proporre funzionalità. Le traduzioni di questa pagina sono benvenute.
+I test si eseguono con:
 
 ```bash
 python3 tests/test_regressions.py
