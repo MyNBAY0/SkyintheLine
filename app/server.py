@@ -1,6 +1,7 @@
 """Server HTTP basato solo sulla libreria standard: API JSON + file statici della UI."""
 import json
 import re
+import shutil
 import subprocess
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +16,7 @@ from .util import LOCK, LOG, log_event
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
+        ".woff2": "font/woff2",
         ".png": "image/png", ".ico": "image/x-icon"}
 
 
@@ -40,7 +42,7 @@ def make_handler(ctx):
             "sync": profiles.sync_state(ctx, d),
             "mod_count": len(mods),
             "enabled_count": sum(1 for m in mods.values() if m.get("enabled", True)),
-            "paradox": {k: pdx.get(k) for k in ("present", "active_id", "total_size_h", "path", "reason")},
+            "paradox": {k: pdx.get(k) for k in ("present", "active_id", "total_size_h", "path", "reason", "writable", "schema_mode", "cache_mods", "old_versions")},
             "paradox_playsets": len(pdx.get("playsets", [])),
             "catalog_meta": thunderstore._MEM.get("meta"),
             "auto_apply": ctx.config.get("auto_apply", True),
@@ -198,6 +200,35 @@ def make_handler(ctx):
     def api_log(q, body):
         return {"log": list(LOG)}
 
+    @route("GET", r"/api/logs")
+    def api_logs(q, body):
+        return bepinex.read_log(steam.detect(ctx).get("game_path"))
+
+    @route("POST", r"/api/reveal")
+    def api_reveal(q, body):
+        kind = str(body.get("kind") or "")
+        d = steam.detect(ctx)
+        targets = {
+            "plugins": Path(d["game_path"]) / "BepInEx" / "plugins" if d.get("game_path") else None,
+            "game": Path(d["game_path"]) if d.get("game_path") else None,
+            "profile": ctx.profiles_dir / profiles.profile_dir(ctx, ctx.active_profile).name,
+            "log": Path(d["game_path"]) / "BepInEx" / "LogOutput.log" if d.get("game_path") else None,
+            "paradox": Path(paradox.overview(ctx, d).get("path") or "") if paradox.locate(d) else None,
+            "config": ctx.config_dir,
+        }
+        target = targets.get(kind)
+        if target is None or not target.exists():
+            raise RuntimeError(t(ctx.lang, "Percorso non disponibile"))
+        if ctx.demo:
+            log_event("info", f"Apri cartella (demo): {target}")
+            return {"simulated": True, "path": str(target)}
+        opener = shutil.which("xdg-open")
+        if not opener:
+            raise RuntimeError(t(ctx.lang, "Impossibile aprire la cartella"))
+        subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return {"path": str(target)}
+
     @route("POST", r"/api/demo/reseed")
     def api_reseed(q, body):
         if not ctx.demo:
@@ -218,7 +249,25 @@ def make_handler(ctx):
             self.end_headers()
             self.wfile.write(data)
 
+        def _host_ok(self):
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host.startswith("["):
+                name = host.split("]", 1)[0] + "]"
+            else:
+                name = host.rsplit(":", 1)[0]
+            if name not in ("localhost", "127.0.0.1", "[::1]", "::1"):
+                return False
+            origin = self.headers.get("Origin")
+            if origin:
+                op = urlparse(origin)
+                ohost = (op.hostname or "").lower()
+                if op.scheme not in ("http", "https") or ohost not in ("localhost", "127.0.0.1", "::1"):
+                    return False
+            return True
+
         def _dispatch(self, method):
+            if not self._host_ok():
+                return self._send(403, {"ok": False, "error": t(ctx.lang, "Origine non consentita")})
             parsed = urlparse(self.path)
             path = parsed.path
             q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
@@ -226,10 +275,14 @@ def make_handler(ctx):
                 body = {}
                 if method == "POST":
                     try:
+                        if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                            return self._send(400, {"ok": False, "error": t(ctx.lang, "JSON non valido")})
                         n = int(self.headers.get("Content-Length") or 0)
                         if n > 1_000_000:
                             raise ValueError("body troppo grande")
                         body = json.loads(self.rfile.read(n) or b"{}")
+                        if not isinstance(body, dict):
+                            raise ValueError("body non oggetto")
                     except Exception:
                         return self._send(400, {"ok": False, "error": t(ctx.lang, "JSON non valido")})
                 for m, pat, fn in routes:
@@ -263,7 +316,7 @@ def make_handler(ctx):
 
 def serve(ctx, port=8384):
     handler = make_handler(ctx)
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), handler)
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     print(f"  Skyline in ascolto su http://localhost:{port}  (Ctrl+C per uscire)")
     try:
         httpd.serve_forever()

@@ -4,6 +4,7 @@ import io
 import json
 import re
 import struct
+import time
 import zipfile
 from pathlib import Path
 from .i18n import t
@@ -77,6 +78,53 @@ def status(game_path):
                 out["runtime_detail"] = "Log presente, ma senza conferma di caricamento leggibile"
         except OSError:
             pass
+    return out
+
+
+LOG_LINE = re.compile(r"^\[(Message|Info|Warning|Error|Fatal|Debug)\s*:\s*([^\]]+)\]\s?(.*)$")
+
+
+def read_log(game_path, max_bytes=512 * 1024):
+    """Legge BepInEx/LogOutput.log e ne estrae righe strutturate e riepilogo."""
+    out = {"available": False, "path": None, "size": 0, "modified": None,
+           "lines": [], "entries": [], "summary": {"entries": 0, "errors": 0, "warnings": 0, "plugins": 0}}
+    if not game_path:
+        return out
+    log = Path(game_path) / "BepInEx" / "LogOutput.log"
+    out["path"] = str(log)
+    try:
+        st = log.stat()
+        with log.open("rb") as f:
+            f.seek(max(0, st.st_size - max_bytes))
+            text = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return out
+    out.update(available=True, size=st.st_size,
+               modified=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)))
+    raw_lines = text.splitlines()
+    entries = []
+    plugins = 0
+    for i, line in enumerate(raw_lines, 1):
+        m = LOG_LINE.match(line)
+        if not m:
+            continue
+        level, source, message = m.group(1), m.group(2).strip(), m.group(3)
+        entries.append({"line": i, "level": level.lower(), "source": source, "message": message})
+        if re.search(r"\bLoading \[", message) or re.search(r"BepInEx.*startup complete", message, re.I):
+            if re.search(r"\bLoading \[", message):
+                plugins += 1
+        pm = re.search(r"(\d+)\s+plugins?\s+(?:to load|loaded)", message, re.I)
+        if pm:
+            plugins = max(plugins, int(pm.group(1)))
+    # La coda del file e cio che interessa di piu; tieni le ultime 1200 righe.
+    out["lines"] = raw_lines[-1200:]
+    out["entries"] = entries[-1200:]
+    out["summary"] = {
+        "entries": len(entries),
+        "errors": sum(1 for e in entries if e["level"] in ("error", "fatal")),
+        "warnings": sum(1 for e in entries if e["level"] == "warning"),
+        "plugins": plugins,
+    }
     return out
 
 

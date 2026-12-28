@@ -1,8 +1,9 @@
-"""Paradox Mods: gestione locale di playset e cache mod dentro il prefisso Proton.
+"""Paradox Mods: playset e cache mod locali nel prefisso Proton.
+
 Percorso: <pfx>/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities Skylines II/.cache/Mods
-File: playset_config.json (playset), mod_directory.json (indice mod), mods_subscribed/ (mod scaricate).
-Nota: i playset sono sincronizzati col server Paradox dal gioco; le modifiche locali
-vengono salvate con backup .bak e possono essere sovrascritte dalla sync in-game."""
+File: playset_config.json, pdx_mods_cache.json, pdx_mods/ e mods_subscribed/.
+Supporta lo schema moderno del gioco (presentation/sourceId/isEnabled) e quello legacy della demo.
+Ogni scrittura crea un backup .bak e usa scrittura atomica; la sync in-game puo sovrascrivere."""
 import re
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from .util import (backup_file, dir_size, human_size, log_event, read_json,
 
 ACTIVE_KEYS = ("activePlaysetId", "activePlayset", "activePlaysetID", "active")
 PLAYSET_KEYS = ("playsets", "Playsets")
+_STATS_CACHE = {}
 
 
 def locate(d):
@@ -36,52 +38,54 @@ def cache_dir(base):
     return base / ".cache" / "Mods"
 
 
-def _extract_playsets(raw):
-    """Estrae i playset dal JSON con euristiche difensive sullo schema."""
-    if not isinstance(raw, dict):
-        return [], None, False
-    playsets = None
-    for k in PLAYSET_KEYS:
-        if isinstance(raw.get(k), list):
-            playsets = raw[k]
-            break
-    if playsets is None:
-        for v in raw.values():
-            if isinstance(v, list) and v and isinstance(v[0], dict) and "name" in v[0] and any(
-                    kk in v[0] for kk in ("id", "playsetId", "playsetID")):
-                playsets = v
-                break
-    if playsets is None:
-        return [], None, False
-    active = None
-    for k in ACTIVE_KEYS:
-        if k in raw:
-            active = str(raw[k])
-            break
-    out = []
-    for ps in playsets:
-        if not isinstance(ps, dict):
-            continue
-        pid = str(ps.get("id") or ps.get("playsetId") or ps.get("playsetID") or "")
-        mods_raw = ps.get("mods", ps.get("Mods", []))
-        mods = []
-        if isinstance(mods_raw, list):
-            for m in mods_raw:
-                if isinstance(m, dict):
-                    mid = str(m.get("modId") or m.get("id") or m.get("modID") or "")
-                    mods.append({"id": mid, "enabled": bool(m.get("enabled", True))})
-                else:
-                    mods.append({"id": str(m), "enabled": True})
-        elif isinstance(mods_raw, dict):
-            for mid, mv in mods_raw.items():
-                en = mv.get("enabled", True) if isinstance(mv, dict) else bool(mv)
-                mods.append({"id": str(mid), "enabled": bool(en)})
-        out.append({"id": pid, "name": ps.get("name", pid), "mods": mods})
-    return out, active, True
+def _ver_key(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")) or [0])
+
+
+def _stats(path):
+    """(dimensione, numero file) con cache per mtime: la cache reale ha centinaia di cartelle."""
+    try:
+        st = path.stat()
+    except OSError:
+        return 0, 0
+    key = str(path)
+    hit = _STATS_CACHE.get(key)
+    if hit and hit[0] == st.st_mtime_ns:
+        return hit[1]
+    size = count = 0
+    for f in path.rglob("*"):
+        try:
+            if f.is_file():
+                size += f.stat().st_size
+                count += 1
+        except OSError:
+            pass
+    _STATS_CACHE[key] = (st.st_mtime_ns, (size, count))
+    return size, count
+
+
+def _cache_index(cache):
+    """pdx_mods_cache.json -> {id: voce piu recente}."""
+    raw = read_json(cache / "pdx_mods_cache.json")
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    if isinstance(items, dict):
+        items = list(items.values())
+    idx = {}
+    if isinstance(items, list):
+        for it in items:
+            if not isinstance(it, dict) or it.get("id") is None:
+                continue
+            if it.get("source", "pdx_mods") != "pdx_mods":
+                continue
+            mid = str(it["id"])
+            prev = idx.get(mid)
+            if prev is None or _ver_key(it.get("version")) >= _ver_key(prev.get("version")):
+                idx[mid] = it
+    return idx
 
 
 def _mod_index(md):
-    """mod_directory.json → {id: {name, version}} (schema difensivo)."""
+    """mod_directory.json (schema legacy demo) -> {id: {name, version}}."""
     idx = {}
     if isinstance(md, dict):
         mods = md.get("mods") or md.get("Mods") or {}
@@ -95,44 +99,155 @@ def _mod_index(md):
     return idx
 
 
-def _subscribed(cache):
-    sub = cache / "mods_subscribed"
+def _extract_playsets(raw):
+    """Estrae i playset (schema moderno o legacy). Ritorna (playsets, active_id, schema)."""
+    if not isinstance(raw, dict):
+        return [], None, None
+    playsets = None
+    list_key = None
+    for k in PLAYSET_KEYS:
+        if isinstance(raw.get(k), list):
+            playsets = raw[k]
+            list_key = k
+            break
+    if playsets is None:
+        for v in raw.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict) and "name" in v[0] and any(
+                    kk in v[0] for kk in ("id", "playsetId", "playsetID")):
+                playsets = v
+                break
+    if playsets is None:
+        return [], None, None
+    active = None
+    for k in ACTIVE_KEYS:
+        if k in raw:
+            active = str(raw[k])
+            break
+    modern = False
     out = []
-    if sub.exists():
-        for p in sorted(sub.iterdir()):
+    for ps in playsets:
+        if not isinstance(ps, dict):
+            continue
+        pid = str(ps.get("id") or ps.get("playsetId") or ps.get("playsetID") or "")
+        pres = ps.get("presentation") if isinstance(ps.get("presentation"), dict) else {}
+        mods_raw = ps.get("mods", ps.get("Mods", []))
+        mods = []
+        if isinstance(mods_raw, list):
+            for m in mods_raw:
+                if isinstance(m, dict):
+                    if "sourceId" in m or "isEnabled" in m or "presentation" in ps:
+                        modern = True
+                    mid = str(m.get("sourceId") or m.get("modId") or m.get("id") or m.get("modID") or "")
+                    en = m.get("isEnabled") if "isEnabled" in m else m.get("enabled", True)
+                    mods.append({"id": mid, "enabled": bool(en),
+                                 "source": str(m.get("source") or "pdx_mods")})
+                else:
+                    mods.append({"id": str(m), "enabled": True, "source": "pdx_mods"})
+        elif isinstance(mods_raw, dict):
+            for mid, mv in mods_raw.items():
+                en = mv.get("enabled", mv.get("isEnabled", True)) if isinstance(mv, dict) else bool(mv)
+                mods.append({"id": str(mid), "enabled": bool(en), "source": "pdx_mods"})
+        out.append({
+            "id": pid,
+            "name": str(pres.get("name") or ps.get("name") or pid),
+            "description": str(pres.get("description") or ps.get("description") or ""),
+            "thumbnail": pres.get("thumbnailUrl") or "",
+            "immutable": bool(ps.get("isImmutable", False)),
+            "offdisk": bool(ps.get("isOffdisk", False)),
+            "created_at": ps.get("createdAt") or "",
+            "modified_at": ps.get("modifiedAt") or "",
+            "mods": mods,
+        })
+    schema = "modern" if modern else ("legacy" if out else None)
+    return out, active, schema
+
+
+def _folder_entries(cache, idx, legacy_idx):
+    entries = []
+    for source in ("pdx_mods", "mods_subscribed"):
+        root = cache / source
+        if not root.is_dir():
+            continue
+        for p in sorted(root.iterdir()):
             if not p.is_dir():
                 continue
             m = re.match(r"^(\d+)(?:_(.+))?$", p.name)
-            out.append({
-                "folder": p.name,
-                "id": m.group(1) if m else p.name,
-                "version": (m.group(2) if m and m.group(2) else ""),
-                "size": dir_size(p),
-                "file_count": sum(1 for f in p.rglob("*") if f.is_file()),
+            if not m:
+                continue
+            mid, ver = m.group(1), (m.group(2) or "")
+            info = idx.get(mid) or {}
+            size, files = _stats(p)
+            lver = str(info.get("latestVersion") or "")
+            iver = str(info.get("version") or "")
+            entries.append({
+                "folder": p.name, "source": source, "id": mid, "version": ver,
+                "size": size, "file_count": files,
+                "name": str(info.get("displayName") or legacy_idx.get(mid, {}).get("name") or f"Mod {mid}"),
+                "latest_version": lver, "installed_version": iver,
+                "current": bool((ver and ver in (iver, lver)) or (not ver and not iver)),
             })
-    return out
+    return entries
+
+
+def _playet_mod(m, idx, legacy_idx):
+    mid = m["id"]
+    info = idx.get(mid)
+    if info:
+        lv = str(info.get("latestVersion") or info.get("version") or "")
+        iv = str(info.get("version") or "")
+        tags = [str(x.get("displayName") or x.get("id") or "") for x in (info.get("tags") or []) if isinstance(x, dict)]
+        deps = [{"id": str(x.get("id") or ""), "name": str(x.get("displayName") or x.get("id") or "")}
+                for x in (info.get("dependencies") or []) if isinstance(x, dict)]
+        return {
+            "id": mid, "enabled": m["enabled"], "source": m.get("source", "pdx_mods"),
+            "name": str(info.get("displayName") or f"Mod {mid}"),
+            "author": str(info.get("author") or ""),
+            "version": iv, "latest_version": lv, "update_available": bool(lv and iv and lv != iv),
+            "description": str(info.get("shortDescription") or ""),
+            "long_description": str(info.get("longDescription") or "")[:4000],
+            "icon": str(info.get("thumbnailPath") or ""),
+            "size": int(info.get("size") or 0),
+            "rating": info.get("rating"), "subscriptions": info.get("subscriptionsTotal"),
+            "state": str(info.get("state") or ""),
+            "installed_date": info.get("installedDate") or "",
+            "tags": tags, "dependencies": deps,
+            "forum_links": info.get("forumLinks") or [],
+            "external_links": info.get("externalLinks") or [],
+        }
+    leg = legacy_idx.get(mid, {})
+    return {
+        "id": mid, "enabled": m["enabled"], "source": m.get("source", "pdx_mods"),
+        "name": leg.get("name", f"Mod {mid}"), "author": "", "version": leg.get("version", ""),
+        "latest_version": "", "update_available": False, "description": "",
+        "long_description": "", "icon": "", "size": 0, "rating": None, "subscriptions": None,
+        "state": "", "installed_date": "", "tags": [], "dependencies": [],
+        "forum_links": [], "external_links": [],
+    }
 
 
 def overview(ctx, d):
     base = locate(d)
     if base is None or not cache_dir(base).is_dir():
-        return {"present": False, "writable": False, "playsets": [], "total_size_h": "0 B", "reason": t(ctx.lang, "Cache Paradox non inizializzata: avvia il gioco e apri Paradox Mods almeno una volta.")}
+        msg = t(ctx.lang, "Cache Paradox non inizializzata: avvia il gioco e apri Paradox Mods almeno una volta.")
+        return {"present": False, "writable": False, "playsets": [], "total_size_h": "0 B",
+                "total_size": 0, "reason": msg, "write_reason": msg, "subscribed": [], "schema_known": False}
     cache = cache_dir(base)
     pd = read_json(cache / "playset_config.json")
     md = read_json(cache / "mod_directory.json")
-    playsets, active, known = _extract_playsets(pd or {})
-    idx = _mod_index(md or {})
-    sub = _subscribed(cache)
+    playsets, active, schema = _extract_playsets(pd or {})
+    known = schema is not None
+    idx = _cache_index(cache)
+    legacy_idx = _mod_index(md or {})
+    sub = _folder_entries(cache, idx, legacy_idx)
     sizes = {}
     for s in sub:
         sizes[s["id"]] = max(sizes.get(s["id"], 0), s["size"])
     for ps in playsets:
-        ps["active"] = ps["id"] == active
-        for m in ps["mods"]:
-            info = idx.get(m["id"], {})
-            m["name"] = info.get("name", f"Mod {m['id']}")
-            m["version"] = info.get("version", "")
-            m["size"] = sizes.get(m["id"], 0)
+        ps["active"] = str(ps["id"]) == str(active)
+        ps["mods"] = [_playet_mod(m, idx, legacy_idx) for m in ps["mods"]]
+        ps["enabled_count"] = sum(1 for m in ps["mods"] if m["enabled"])
+        ps["mod_count"] = len(ps["mods"])
+
     def _raw(name):
         try:
             text = (cache / name).read_text(encoding="utf-8", errors="replace")
@@ -140,17 +255,27 @@ def overview(ctx, d):
             return None
         return text[:40_000] + ("\n…[troncato]" if len(text) > 40_000 else "")
 
+    writable = known
+    if ctx.demo:
+        write_reason = t(ctx.lang, "Ambiente demo")
+    elif writable:
+        write_reason = ""
+    else:
+        write_reason = t(ctx.lang, "Schema Paradox non verificato sul tuo gioco: sola lettura per evitare di corrompere i playset. Servono campioni anonimi dei file per abilitare le modifiche.")
+    total = sum(s["size"] for s in sub)
     return {
-        "present": True, "path": str(cache), "schema_known": known,
-        "writable": bool(ctx.demo and known),
-        "write_reason": t(ctx.lang, "Ambiente demo") if ctx.demo else t(ctx.lang, "Schema Paradox non verificato sul tuo gioco: sola lettura per evitare di corrompere i playset. Servono campioni anonimi dei file per abilitare le modifiche."),
+        "present": True, "path": str(cache), "schema_known": known, "schema_mode": schema,
+        "writable": writable, "write_reason": write_reason, "reason": write_reason,
         "file_count": sum(s["file_count"] for s in sub),
         "playsets": playsets, "active_id": active,
-        "subscribed": sub, "total_size": sum(s["size"] for s in sub),
-        "total_size_h": human_size(sum(s["size"] for s in sub)),
+        "subscribed": sub, "total_size": total, "total_size_h": human_size(total),
+        "old_versions": sum(1 for s in sub if s["version"] and not s["current"]),
+        "cache_mods": len(idx) or len(legacy_idx),
         "raw": {"playset_config.json": _raw("playset_config.json"),
                 "mod_directory.json": _raw("mod_directory.json")},
-        "schema": {"playset_file": (cache / "playset_config.json").is_file(), "index_file": (cache / "mod_directory.json").is_file()},
+        "schema": {"playset_file": (cache / "playset_config.json").is_file(),
+                   "index_file": (cache / "mod_directory.json").is_file(),
+                   "cache_file": (cache / "pdx_mods_cache.json").is_file()},
     }
 
 
@@ -163,33 +288,29 @@ def _load_pd(ctx, d):
     pd = read_json(f)
     if not isinstance(pd, dict):
         raise RuntimeError(t(ctx.lang, "playset_config.json assente o non leggibile"))
-    return f, pd
+    return cache, f, pd
 
 
 def set_active(ctx, d, playset_id):
-    if not ctx.demo:
-        raise RuntimeError(t(ctx.lang, "Scrittura Paradox disabilitata: schema locale non ancora verificato"))
-    f, pd = _load_pd(ctx, d)
-    playsets, active, known = _extract_playsets(pd)
-    if not known:
+    _, f, pd = _load_pd(ctx, d)
+    playsets, _, schema = _extract_playsets(pd)
+    if not schema:
         raise RuntimeError(t(ctx.lang, "Schema playset_config.json non riconosciuto: modifica manuale consigliata"))
-    if playset_id not in [p["id"] for p in playsets]:
+    if str(playset_id) not in [p["id"] for p in playsets]:
         raise RuntimeError(t(ctx.lang, "Playset inesistente"))
     key = next((k for k in ACTIVE_KEYS if k in pd), "activePlaysetId")
     old = pd.get(key)
-    pd[key] = int(playset_id) if isinstance(old, int) else playset_id
+    pd[key] = int(playset_id) if isinstance(old, int) and str(playset_id).isdigit() else str(playset_id)
     backup_file(f)
     write_json(f, pd)
     log_event("paradox", f"Playset Paradox attivo → '{playset_id}' (backup creato)")
-    return {"active": playset_id}
+    return {"active": str(playset_id)}
 
 
 def toggle_mod(ctx, d, playset_id, mod_id):
-    if not ctx.demo:
-        raise RuntimeError(t(ctx.lang, "Scrittura Paradox disabilitata: schema locale non ancora verificato"))
-    f, pd = _load_pd(ctx, d)
-    playsets, _, known = _extract_playsets(pd)
-    if not known:
+    _, f, pd = _load_pd(ctx, d)
+    playsets, _, schema = _extract_playsets(pd)
+    if not schema:
         raise RuntimeError(t(ctx.lang, "Schema playset_config.json non riconosciuto"))
     key = next((k for k in PLAYSET_KEYS if isinstance(pd.get(k), list)), None)
     if key is None:
@@ -201,13 +322,21 @@ def toggle_mod(ctx, d, playset_id, mod_id):
         mods = ps.get("mods", ps.get("Mods"))
         if isinstance(mods, list):
             for m in mods:
-                mid = str(m.get("modId") or m.get("id") or m.get("modID") or "") if isinstance(m, dict) else str(m)
-                if mid == str(mod_id) and isinstance(m, dict):
+                if not isinstance(m, dict):
+                    continue
+                mid = str(m.get("sourceId") or m.get("modId") or m.get("id") or m.get("modID") or "")
+                if mid != str(mod_id):
+                    continue
+                if "isEnabled" in m or "sourceId" in m:
+                    m["isEnabled"] = not bool(m.get("isEnabled", True))
+                    new = m["isEnabled"]
+                else:
                     m["enabled"] = not bool(m.get("enabled", True))
-                    backup_file(f)
-                    write_json(f, pd)
-                    log_event("paradox", f"Mod Paradox {mod_id} → {'on' if m['enabled'] else 'off'} nel playset {playset_id}")
-                    return {"id": str(mod_id), "enabled": m["enabled"]}
+                    new = m["enabled"]
+                backup_file(f)
+                write_json(f, pd)
+                log_event("paradox", f"Mod Paradox {mod_id} → {'on' if new else 'off'} nel playset {playset_id}")
+                return {"id": str(mod_id), "enabled": new}
         elif isinstance(mods, dict) and str(mod_id) in mods:
             mv = mods[str(mod_id)]
             if isinstance(mv, dict):
@@ -223,36 +352,55 @@ def toggle_mod(ctx, d, playset_id, mod_id):
 
 
 def cleanup(ctx, d):
-    if not ctx.demo:
-        raise RuntimeError(t(ctx.lang, "Pulizia cache disabilitata: impossibile verificare le referenze Paradox; nessun file eliminato"))
-    """Rimuove versioni vecchie di mod non più referenziate dai playset."""
+    """Rimuove versioni vecchie non referenziate, con controlli conservativi."""
     base = locate(d)
     if base is None:
         raise RuntimeError(t(ctx.lang, "Cache Paradox Mods non trovata"))
     cache = cache_dir(base)
-    pd_text = ""
+    pd = read_json(cache / "playset_config.json")
+    if not isinstance(pd, dict):
+        raise RuntimeError(t(ctx.lang, "playset_config.json assente o non leggibile"))
+    _, _, schema = _extract_playsets(pd)
+    if not schema:
+        raise RuntimeError(t(ctx.lang, "Schema playset_config.json non riconosciuto"))
     try:
-        pd_text = (cache / "playset_config.json").read_text()
+        pd_text = (cache / "playset_config.json").read_text(encoding="utf-8", errors="replace")
     except OSError:
-        pass
-    sub = _subscribed(cache)
-    by_id = {}
+        raise RuntimeError(t(ctx.lang, "playset_config.json assente o non leggibile"))
+    idx = _cache_index(cache)
+    legacy_idx = _mod_index(read_json(cache / "mod_directory.json") or {})
+    sub = _folder_entries(cache, idx, legacy_idx)
+    by_key = {}
     for s in sub:
-        by_id.setdefault(s["id"], []).append(s)
-
-    def vkey(v):
-        return tuple(int(x) for x in re.findall(r"\d+", v) or [0])
-
+        by_key.setdefault((s["source"], s["id"]), []).append(s)
     removed, freed = [], 0
-    for mid, versions in by_id.items():
+    for (source, mid), versions in by_key.items():
         if len(versions) < 2:
             continue
-        versions.sort(key=lambda s: vkey(s["version"]), reverse=True)
-        for old in versions[1:]:
-            if old["version"] and old["version"] in pd_text:
-                continue  # ancora referenziata: non toccare
-            safe_rmtree(cache / "mods_subscribed" / old["folder"], cache / "mods_subscribed")
-            removed.append(old["folder"])
-            freed += old["size"]
+        root = cache / source
+        info = idx.get(mid) or {}
+        versions.sort(key=lambda s: _ver_key(s["version"]), reverse=True)
+        if source == "pdx_mods":
+            if not info:
+                continue  # senza metadati non sappiamo quale versione usa il gioco
+            keep = {str(info.get(k) or "") for k in ("version", "userModVersion", "latestVersion")} - {""}
+            if not keep:
+                continue
+            for old in versions:
+                if not old["version"] or old["version"] in keep:
+                    continue
+                if f"{mid}_{old['version']}" in pd_text:
+                    continue
+                safe_rmtree(root / old["folder"], root)
+                removed.append(old["folder"])
+                freed += old["size"]
+        else:
+            # Legacy mods_subscribed (demo): tieni la versione piu recente.
+            for old in versions[1:]:
+                if old["version"] and old["version"] in pd_text:
+                    continue
+                safe_rmtree(root / old["folder"], root)
+                removed.append(old["folder"])
+                freed += old["size"]
     log_event("paradox", f"Pulizia cache Paradox: {len(removed)} vecchie versioni, {human_size(freed)} liberati")
     return {"removed": removed, "freed": freed, "freed_h": human_size(freed)}

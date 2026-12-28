@@ -1,6 +1,7 @@
 """Profili in stile Skyve: ogni profilo ha il suo set di mod; l'applicazione
 sincronizza BepInEx/plugins del gioco tracciando SOLO le cartelle gestite da noi
 (manifest .skyline-managed.json): le mod manuali dell'utente non vengono mai toccate."""
+import re
 import shutil
 import time
 from pathlib import Path
@@ -9,10 +10,21 @@ from .i18n import t
 from .util import (log_event, read_json, safe_rmtree, slugify, write_json)
 
 MANAGED = ".skyline-managed.json"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def valid_slug(slug):
+    return isinstance(slug, str) and bool(SLUG_RE.match(slug))
 
 
 def profile_dir(ctx, slug):
+    if not valid_slug(slug):
+        raise RuntimeError(t(ctx.lang, "Nome profilo non valido"))
     return ctx.profiles_dir / slug
+
+
+def valid_mod_dir(name):
+    return isinstance(name, str) and bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
 
 
 def list_profiles(ctx):
@@ -57,9 +69,14 @@ def create(ctx, name, slug=None):
 
 
 def delete(ctx, slug):
+    if slug == "default":
+        raise RuntimeError(t(ctx.lang, "Il profilo predefinito non può essere eliminato"))
     if slug == ctx.active_profile:
         raise RuntimeError(t(ctx.lang, "Non puoi eliminare il profilo attivo: attivane un altro prima"))
-    safe_rmtree(profile_dir(ctx, slug), ctx.profiles_dir)
+    target = profile_dir(ctx, slug)
+    if not target.exists():
+        raise RuntimeError(t(ctx.lang, "Profilo inesistente"))
+    safe_rmtree(target, ctx.profiles_dir)
     log_event("profile", f"Eliminato profilo '{slug}'")
 
 
@@ -108,12 +125,14 @@ def apply(ctx):
     mods = load_mods(ctx, ctx.active_profile)
     applied = []
     for fn, m in mods.items():
-        if not m.get("enabled", True):
+        if not m.get("enabled", True) or not valid_mod_dir(fn):
             continue
         src = profile_dir(ctx, ctx.active_profile) / "plugins" / fn
-        if not src.exists():
+        if not src.is_dir():
             continue
         dst = plugins / fn
+        if plugins.resolve() not in dst.resolve().parents:
+            continue
         shutil.copytree(src, dst, dirs_exist_ok=True)
         applied.append(fn)
     write_json(plugins / MANAGED, {
@@ -132,7 +151,7 @@ def sync_state(ctx, d=None):
     plugins = Path(d["game_path"]) / "BepInEx" / "plugins"
     marker = read_json(plugins / MANAGED, {}) or {}
     mods = load_mods(ctx, ctx.active_profile)
-    expected = sorted(fn for fn, m in mods.items() if m.get("enabled", True))
+    expected = sorted(fn for fn, m in mods.items() if m.get("enabled", True) and valid_mod_dir(fn))
     managed = sorted(marker.get("dirs", []))
     ok = marker.get("profile") == ctx.active_profile and managed == expected
     return {"in_sync": ok, "profile_applied": marker.get("profile"),

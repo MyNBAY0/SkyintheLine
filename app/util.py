@@ -116,7 +116,10 @@ def safe_rmtree(path, must_be_under):
         shutil.rmtree(path)
 
 
-def safe_extract_zip(zf, dest):
+MAX_ZIP_TOTAL = 1536 * 1024 * 1024  # 1.5 GiB uncompressed: blocca zip bomb
+
+
+def safe_extract_zip(zf, dest, max_total=MAX_ZIP_TOTAL):
     """Estrae uno zip proteggendo dal path traversal; rimuove un eventuale
     prefisso comune 'BepInEx/plugins/' (alcuni pacchetti Thunderstore lo includono)."""
     dest = Path(dest).resolve()
@@ -125,6 +128,8 @@ def safe_extract_zip(zf, dest):
     prefix = ""
     if names and all(n.startswith("BepInEx/plugins/") for n in names):
         prefix = "BepInEx/plugins/"
+    if sum(info.file_size for info in zf.infolist()) > max_total:
+        raise ValueError("Archivio troppo grande una volta estratto")
     count = 0
     for info in zf.infolist():
         n = info.filename

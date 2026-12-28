@@ -4,27 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Skyline — CS2 Mod Manager per Linux</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230ea5e9'/%3E%3Cpath d='M6 26V14h4v12h2V8h4v18h2V11h4v15h2V17h4v9z' fill='%23fff'/%3E%3C/svg%3E">
+<script>try{if(localStorage.getItem("skyline-theme")==="light")document.documentElement.dataset.theme="light";}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1a1f'/%3E%3Cpath d='M5 27V17h4v10h2V9h5v18h2V13h4v14h2V19h4v8z' fill='%23f4b860'/%3E%3Ccircle cx='24' cy='8' r='2.8' fill='%23f4b860'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
     <div class="logo">
-      <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true">
-        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/>
-        </linearGradient></defs>
-        <rect width="48" height="48" rx="11" fill="url(#lg)"/>
-        <path d="M8 38V20h6v18h3V11h6v27h3V16h6v22h3V25h5v13z" fill="#fff" opacity=".95"/>
-        <circle cx="38" cy="10" r="3.4" fill="#fef08a"/>
+      <svg class="logo-mark" viewBox="0 0 48 48" width="42" height="42" aria-hidden="true">
+        <rect width="48" height="48" rx="9" fill="#122228"/>
+        <circle cx="37" cy="11" r="4.5" fill="#f4b860"/>
+        <path d="M5 41V28h6v13h4V15h7v26h4V21h6v20h4V29h7v12z" fill="#f4b860"/>
+        <path d="M15 15h1v26h-1zM24 21h1v20h-1zM39 29h1v12h-1z" fill="#122228" opacity=".55"/>
+        <path d="M4 41h40" stroke="#f2eee3" stroke-width="2"/>
       </svg>
       <div class="logo-text">
         <span class="logo-name">Skyline</span>
-        <span class="logo-sub">CS2 · Linux · Fedora</span>
+        <span class="logo-sub">CS2 · Linux · Proton</span>
       </div>
     </div>
-    <nav id="nav"></nav>
+    <div class="nav-rail" aria-label="Sezioni">
+      <span class="rail-line" aria-hidden="true"></span>
+      <nav id="nav"></nav>
+    </div>
     <div class="sidebar-foot">
       <div id="mode-badge"></div>
       <div class="ver" id="app-version">Skyline v0.2.0</div>
@@ -32,19 +35,23 @@
   </aside>
   <div class="main">
     <header class="topbar">
-      <h1 id="page-title">Dashboard</h1>
+      <div class="topbar-title">
+        <span class="title-mark" aria-hidden="true"></span>
+        <h1 id="page-title">Dashboard</h1>
+      </div>
       <div class="topbar-right">
+        <button class="btn btn-ghost btn-icon" id="theme-btn" type="button"></button>
         <label class="profile-picker">
           <span class="pp-label">Profilo</span>
           <select id="profile-select" title="Profilo attivo"></select>
         </label>
-        <button class="btn btn-primary" id="launch-btn"></button>
+        <button class="btn btn-primary" id="launch-btn" type="button"></button>
       </div>
     </header>
     <main id="page" class="page"></main>
   </div>
 </div>
-<div id="toasts" class="toasts"></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 <div id="modal-root"></div>
 <script src="app.js"></script>
 </body>

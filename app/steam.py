@@ -11,13 +11,49 @@ APPID = "949230"
 GAME_DIRNAME = "Cities Skylines II"
 
 
+STEAMID64_BASE = 76561197960265728
+
+
+def _alias_pairs(sid):
+    """SteamID64 e account ID a 32 bit (cartelle userdata) sono lo stesso account."""
+    try:
+        n = int(str(sid))
+    except (TypeError, ValueError):
+        return ()
+    if n > STEAMID64_BASE:
+        return (str(n), str(n - STEAMID64_BASE))
+    return (str(n),)
+
+
 def _account_list(sources, names, recent):
-    """Account noti (loginusers.vdf) + account con cartella userdata, per l'UI."""
-    ids = set(names)
-    for s in sources:
-        if s["account_id"] is not None:
-            ids.add(s["account_id"])
-    return [{"id": i, "name": names.get(i, i), "most_recent": i in recent} for i in sorted(ids)]
+    """Account noti (loginusers.vdf) + cartelle userdata, senza doppioni tra alias."""
+    source_ids = {s["account_id"] for s in sources if s["account_id"] is not None}
+    universe = set(names) | source_ids
+    groups, seen = [], set()
+    for sid in sorted(universe):
+        if sid in seen:
+            continue
+        group = set(_alias_pairs(sid)) & universe
+        if len(group) == 1 and sid != next(iter(group)):
+            continue
+        if len(group) == 1 and sid.isdigit() and int(sid) < STEAMID64_BASE:
+            paired = str(int(sid) + STEAMID64_BASE)
+            if paired in universe:
+                group.add(paired)
+        seen |= group
+        groups.append(group)
+    out = []
+    for group in groups:
+        from_sources = sorted(group & source_ids)
+        if from_sources:
+            aid = from_sources[0]
+        else:
+            sids = sorted(group, key=lambda x: -len(str(x)))
+            aid = sids[0]
+        label = next((names[x] for x in group if x in names), aid)
+        out.append({"id": aid, "name": label,
+                    "most_recent": any(x in recent for x in group)})
+    return sorted(out, key=lambda a: a["id"])
 
 
 def candidate_roots(ctx):
@@ -95,6 +131,7 @@ def _recent_accounts(root):
     recent, names, errors = set(), {}, []
     if not isinstance(users, dict):
         return recent, names, ["loginusers.vdf: struttura non riconosciuta"]
+    stamped = []
     for sid, user in users.items():
         if not isinstance(user, dict) or not str(sid).isdigit():
             continue
@@ -102,6 +139,15 @@ def _recent_accounts(root):
         names[sid64] = str(vdf.get_key(user, "PersonaName") or vdf.get_key(user, "AccountName") or sid64)
         if str(vdf.get_key(user, "MostRecent", "0")) == "1":
             recent.add(sid64)
+        try:
+            stamp = int(str(vdf.get_key(user, "timestamp", "0")))
+        except ValueError:
+            stamp = 0
+        auto = str(vdf.get_key(user, "AutoLogin", "0")) == "1"
+        stamped.append((stamp, auto, sid64))
+    # Le versioni recenti di Steam non scrivono MostRecent: usano AutoLogin/timestamp.
+    if not recent and any(stamp for stamp, _, _ in stamped):
+        recent.add(max(stamped)[2])
     return recent, names, errors
 
 
@@ -118,9 +164,14 @@ def _read_sources(root):
     for aid, path in paths:
         if not path.is_file():
             continue
+        key64 = aid
+        if aid is not None and aid not in names and aid.isdigit():
+            candidate = str(int(aid) + STEAMID64_BASE)
+            if candidate in names:
+                key64 = candidate
         record = {"account_id": aid,
-                  "account_name": names.get(aid, "Configurazione globale" if aid is None else aid),
-                  "path": str(path), "root": str(root), "most_recent": aid in recent,
+                  "account_name": names.get(key64, "Configurazione globale" if aid is None else aid),
+                  "path": str(path), "root": str(root), "most_recent": key64 in recent,
                   "options": None, "key_path": None, "analysis": None, "error": None}
         try:
             _, entries, _ = vdf.read_document(path)
@@ -207,9 +258,18 @@ def detect(ctx):
         if s["account_id"] is not None:
             per_account.setdefault(s["account_id"], []).append(s)
 
+    def resolve_account(aid):
+        if aid in per_account:
+            return aid
+        aliases = set(_alias_pairs(aid))
+        if aid.isdigit():
+            aliases.add(str(int(aid) + STEAMID64_BASE) if int(aid) < STEAMID64_BASE else str(int(aid) - STEAMID64_BASE))
+        return next((a for a in per_account if a in aliases), aid)
+
     def effective(aid):
         """Valore effettivo per un account: il suo localconfig.vdf ha precedenza;
         se manca il blocco app, si eredita il valore globale di config.vdf (come fa Steam)."""
+        aid = resolve_account(aid)
         own = [s for s in per_account.get(aid, []) if s["analysis"] is not None]
         if own:
             return {**own[0], "inherited": False}

@@ -1,17 +1,20 @@
 """Test di regressione per Skyline (solo stdlib).
 Esegui: python3 tests/test_regressions.py
 """
+import io
+import json
 import os
 import shutil
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import Ctx
-from app import diagnostics, launch_options, steam, vdf
+from app import bepinex, diagnostics, launch_options, paradox, profiles, steam, util, vdf
 
 GOOD = 'WINEDLLOVERRIDES="winhttp=n,b" %command%'
 APPID = "949230"
@@ -279,6 +282,134 @@ def test_i18n_catalogs():
                  re.findall(r'\bt\((?:L|lang|ctx\.lang),\s*"((?:[^"\\]|\\.)*)"', src)}
     missing = used - set(it)
     assert not missing, f"chiavi i18n mancanti da it.json: {sorted(missing)}"
+
+
+
+def test_steam_real_layout_alias_and_timestamp_fallback(tmp):
+    root = make_root(tmp / "steam", loginusers=False)
+    sid64 = "76561198012345678"
+    aid32 = str(int(sid64) - steam.STEAMID64_BASE)
+    (root / "config" / "loginusers.vdf").write_text(
+        '"users"\n{\n\t"%s"\n\t{\n\t\t"AccountName"\t\t"player"\n'
+        '\t\t"PersonaName"\t\t"Player"\n\t\t"AutoLogin"\t\t"1"\n'
+        '\t\t"timestamp"\t\t"1798038755"\n\t}\n}\n' % sid64)
+    cfg = root / "userdata" / aid32 / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "localconfig.vdf").write_text(
+        '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+        '\t\t\t\t"apps"\n\t\t\t\t{\n\t\t\t\t\t"949230"\n\t\t\t\t\t{\n'
+        '\t\t\t\t\t\t"LaunchOptions"\t\t"%s"\n\t\t\t\t\t}\n\t\t\t\t}\n'
+        '\t\t\t}\n\t\t}\n\t}\n}\n' % GOOD.replace('"', '\\"'))
+    d = steam.detect(ctx_for(tmp, root))
+    assert d["steam_accounts"] == [{"id": aid32, "name": "Player", "most_recent": True}], d["steam_accounts"]
+    assert d["steam_account_id"] == aid32
+    assert d["launch_options"] == GOOD and d["launch_analysis"]["status"] == "configured"
+    d2 = steam.detect(ctx_for(tmp, root, steam_account_id=sid64))
+    assert d2["steam_account_id"] == aid32
+    assert d2["launch_analysis"]["status"] == "configured"
+
+
+def test_profiles_slug_validation_and_default_protect(tmp):
+    ctx = Ctx(demo=True, project_root=tmp)
+    for bad in ("../escape", "a/b", "", "UPPER", ".hidden", "x" * 65):
+        assert not profiles.valid_slug(bad), bad
+        try:
+            profiles.profile_dir(ctx, bad)
+            assert False, f"slug accettato: {bad!r}"
+        except RuntimeError:
+            pass
+    profiles.ensure_default(ctx)
+    assert profiles.profile_dir(ctx, "default") == ctx.profiles_dir / "default"
+    try:
+        profiles.delete(ctx, "default")
+        assert False, "default eliminato"
+    except RuntimeError:
+        pass
+    assert (ctx.profiles_dir / "default").is_dir()
+    assert not profiles.valid_mod_dir("../x") and not profiles.valid_mod_dir("a/b")
+
+
+def test_zip_total_cap_and_traversal(tmp):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("a.txt", "x" * 100)
+    buf.seek(0)
+    with zipfile.ZipFile(buf) as zf:
+        try:
+            util.safe_extract_zip(zf, tmp / "out1", max_total=50)
+            assert False, "cap totale ignorato"
+        except ValueError:
+            pass
+    buf2 = io.BytesIO()
+    with zipfile.ZipFile(buf2, "w") as zf:
+        zf.writestr("../evil.txt", "x")
+    buf2.seek(0)
+    with zipfile.ZipFile(buf2) as zf:
+        try:
+            util.safe_extract_zip(zf, tmp / "out2")
+            assert False, "path traversal accettato"
+        except ValueError:
+            pass
+    assert not (tmp / "evil.txt").exists()
+
+
+def test_paradox_modern_schema_and_live_writes(tmp):
+    pfx = tmp / "pfx"
+    cache = (pfx / "drive_c" / "users" / "steamuser" / "AppData" / "LocalLow" /
+             "Colossal Order" / "Cities Skylines II" / ".cache" / "Mods")
+    (cache / "pdx_mods" / "100_0").mkdir(parents=True)
+    (cache / "pdx_mods" / "100_0" / "old.dll").write_bytes(b"a" * 20)
+    (cache / "pdx_mods" / "100_1" / "mod.dll").parent.mkdir(parents=True)
+    (cache / "pdx_mods" / "100_1" / "mod.dll").write_bytes(b"b" * 30)
+    (cache / "pdx_mods" / "100_2").mkdir(parents=True)
+    (cache / "pdx_mods" / "100_2" / "mod.dll").write_bytes(b"c" * 40)
+    pd = {"activePlaysetId": "ps1", "configVersion": 3, "playsets": [
+        {"id": "ps1", "isImmutable": False, "presentation": {"name": "Citta", "description": "d", "thumbnailUrl": "https://x/t.jpg"},
+         "mods": [{"source": "pdx_mods", "sourceId": "100", "isEnabled": True}]},
+        {"id": "ps2", "presentation": {"name": "Vuoto"}, "mods": []}]}
+    (cache / "playset_config.json").write_text(json.dumps(pd))
+    (cache / "pdx_mods_cache.json").write_text(json.dumps({"items": [
+        {"source": "pdx_mods", "id": "100", "version": "1", "latestVersion": "2",
+         "displayName": "Mod Demo", "author": "Autore", "shortDescription": "desc",
+         "thumbnailPath": "https://x/i.jpg", "size": 123, "rating": 4.5, "state": "published"},
+        {"source": "pdx_mods", "id": "100", "version": "0", "latestVersion": "0", "displayName": "Vecchia"}]}))
+    ctx = Ctx(demo=False, project_root=tmp)
+    d = {"prefix_path": str(pfx)}
+    o = paradox.overview(ctx, d)
+    assert o["schema_mode"] == "modern" and o["schema_known"] and o["writable"], o.get("schema_mode")
+    ps = next(p for p in o["playsets"] if p["id"] == "ps1")
+    assert ps["name"] == "Citta" and ps["mod_count"] == 1 and ps["enabled_count"] == 1
+    m = ps["mods"][0]
+    assert m["name"] == "Mod Demo" and m["author"] == "Autore" and m["update_available"]
+    assert o["active_id"] == "ps1" and o["cache_mods"] == 1
+    assert len(o["subscribed"]) == 3 and o["old_versions"] == 1
+    paradox.set_active(ctx, d, "ps2")
+    assert json.loads((cache / "playset_config.json").read_text())["activePlaysetId"] == "ps2"
+    assert list(cache.glob("playset_config.json.bak-*"))
+    r = paradox.toggle_mod(ctx, d, "ps1", "100")
+    assert r == {"id": "100", "enabled": False}
+    assert json.loads((cache / "playset_config.json").read_text())["playsets"][0]["mods"][0]["isEnabled"] is False
+    c = paradox.cleanup(ctx, d)
+    assert c["removed"] == ["100_0"] and c["freed"] == 20, c
+    assert not (cache / "pdx_mods" / "100_0").exists()
+    assert (cache / "pdx_mods" / "100_1").is_dir() and (cache / "pdx_mods" / "100_2").is_dir()
+
+
+def test_bepinex_read_log(tmp):
+    game = tmp / "game"
+    (game / "BepInEx").mkdir(parents=True)
+    (game / "BepInEx" / "LogOutput.log").write_text(
+        "[Message:   BepInEx] BepInEx 5.4.23.5 - Cities2\n"
+        "[Info   :   BepInEx] 2 plugins to load\n"
+        "[Info   :   TestMod] Loading [TestMod]\n"
+        "[Warning:  HarmonyX] UnpatchAll has been called\n"
+        "[Error  :   TestMod] Something broke\n"
+        "continuation line without prefix\n")
+    r = bepinex.read_log(str(game))
+    assert r["available"] and r["summary"]["entries"] == 5, r["summary"]
+    assert r["summary"]["errors"] == 1 and r["summary"]["warnings"] == 1
+    assert r["entries"][-1]["level"] == "error" and r["entries"][-1]["source"] == "TestMod"
+    assert bepinex.read_log(str(tmp / "missing"))["available"] is False
 
 
 def main():
