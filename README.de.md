@@ -1,5 +1,5 @@
 # 🏙️ Skyline — Mod-Manager für Cities: Skylines II unter Linux
-[English](README.md) | [Italiano](README.it.md) | [Español](README.es.md) | [Português](README.pt.md) | **Deutsch** | [Français](README.fr.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [Italiano](README.it.md) | [Español](README.es.md) | [Português](README.pt.md) | **Deutsch** | [Français](README.fr.md) | [简体中文](README.zh-CN.md) | [Русский](README.ru.md)
 
 Inspiriert von **Skyve**, gebaut für **Fedora** (und jede Linux-Distribution): verwaltet
 **Thunderstore/BepInEx**-Mods und **Paradox Mods**-Playsets für Cities: Skylines II unter

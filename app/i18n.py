@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-LANGS = ("it", "en", "es", "pt", "de", "fr", "zh-CN")
+LANGS = ("it", "en", "es", "pt", "de", "fr", "zh-CN", "ru")
 DEFAULT_LANG = "it"
 LOCALES_DIR = Path(__file__).resolve().parent.parent / "static" / "locales"
 _cache = {}

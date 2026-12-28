@@ -2,8 +2,8 @@
 "use strict";
 
 /* ---------- i18n ---------- */
-const LANG_OPTIONS = [["it", "Italiano"], ["en", "English"], ["es", "Español"], ["pt", "Português"], ["de", "Deutsch"], ["fr", "Français"], ["zh-CN", "简体中文"]];
-const LOCALE_TAGS = { it: "it-IT", en: "en-US", es: "es-ES", pt: "pt-BR", de: "de-DE", fr: "fr-FR", "zh-CN": "zh-CN" };
+const LANG_OPTIONS = [["it", "Italiano"], ["en", "English"], ["es", "Español"], ["pt", "Português"], ["de", "Deutsch"], ["fr", "Français"], ["zh-CN", "简体中文"], ["ru", "Русский"]];
+const LOCALE_TAGS = { it: "it-IT", en: "en-US", es: "es-ES", pt: "pt-BR", de: "de-DE", fr: "fr-FR", "zh-CN": "zh-CN", ru: "ru-RU" };
 let LANG = "it", I18N = {}, nf = new Intl.NumberFormat("it-IT"), DATE_LOCALE = "it-IT";
 
 const t = (key, vars) => {

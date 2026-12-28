@@ -1,5 +1,5 @@
 # 🏙️ Skyline — Linux 版 Cities: Skylines II 模组管理器
-[English](README.md) | [Italiano](README.it.md) | [Español](README.es.md) | [Português](README.pt.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | **简体中文**
+[English](README.md) | [Italiano](README.it.md) | [Español](README.es.md) | [Português](README.pt.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | **简体中文** | [Русский](README.ru.md)
 
 灵感来自 **Skyve**，专为 **Fedora**（以及任何 Linux 发行版）打造：为通过 **Steam + Proton** 运行的 Cities: Skylines II 管理 **Thunderstore/BepInEx** 模组和 **Paradox Mods** playset，并自动处理 Linux 下的各种兼容性问题。
 
