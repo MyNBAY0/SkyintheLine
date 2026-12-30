@@ -84,8 +84,14 @@ rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
 | **Profils façon Skyve** | Plusieurs profils (Vanilla+, Modded, Test…), activer/dupliquer/supprimer, application synchronisée dans `BepInEx/plugins` |
 | **Mises à jour** | Compare les versions installées ↔ dernières, mise à jour individuelle ou globale |
 | **Paradox Mods** | Lit `playset_config.json` / `mod_directory.json` dans le préfixe, active les playsets, activation/désactivation par mod, nettoyage des anciennes versions, sauvegardes automatiques |
-| **Diagnostic** | 13 vérifications de compatibilité avec correctifs automatiques + notes Linux/Proton (ProtonDB, journaux, patchs du jeu…) |
+| **Diagnostic** | 18 vérifications de compatibilité avec correctifs automatiques + notes Linux/Proton (ProtonDB, journaux, patchs du jeu…) |
 | **Lancement du jeu** | `steam -applaunch 949230` (ou via Flatpak) directement depuis l'interface |
+
+## 🔎 Préflight CS2 et versions des mods
+
+- **Journaux et crashs** : le Diagnostic lit uniquement la fin récente de `Player.log`, `Player-prev.log` et `Logs/*.log` et détecte boucles d'erreurs, vidages/rapports de crash, dépendances Paradox manquantes, versions Harmony mélangées et mods prévues pour une autre version du jeu. La visionneuse multi-journaux propose filtres et recherche.
+- **Thunderstore** : jusqu'à 40 versions par mod ; depuis **Mes mods** → **Versions**, vous pouvez mettre à jour ou revenir à une version antérieure. L'état activé/désactivé est conservé et la version précédente n'est remplacée qu'après une extraction réussie.
+- **Paradox** : le détail de la mod affiche l'historique des versions et le changelog. Si une version est déjà sur le disque (`pdx_mods`, `mods_subscribed`, dossiers `HOLD_*`), vous pouvez la restaurer jeu fermé : Skyline sauvegarde les dossiers actuels dans `.cache/Mods/.skyline-backups/`. Le lanceur Paradox peut retélécharger la dernière version au prochain démarrage ; Skyline ne télécharge jamais les mods Paradox directement.
 
 ## 🧭 Configuration initiale recommandée
 

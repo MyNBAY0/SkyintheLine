@@ -1,8 +1,10 @@
 """Read-only compatibility checks. Unknown configuration is never reported as missing."""
 import os
+import re
 import shutil
+from collections import Counter
 from pathlib import Path
-from . import bepinex, launch_options, paradox, profiles, steam, vdf
+from . import bepinex, cs2logs, launch_options, paradox, profiles, steam, vdf
 from .i18n import t
 from .util import backup_file, human_size, log_event
 
@@ -56,7 +58,82 @@ def _runtime_detail(lang, b):
     return t(lang, rd)
 
 
-def run(ctx, d=None, b=None):
+def _req_matches(req, version):
+    """Confronta requiredGameVersion (1.7.*, 1.6.*, 1.*, *.*.*) con la versione gioco."""
+    req = str(req or "").strip()
+    if not req:
+        return True
+    gtoks = []
+    for part in str(version or "").split("."):
+        m = re.match(r"\d+", part)
+        gtoks.append(m.group(0) if m else "")
+    for i, tok in enumerate(req.split(".")):
+        if tok in ("", "*"):
+            continue
+        if tok.endswith("*"):
+            prefix = tok.rstrip("*")
+            if not prefix:
+                continue
+            if i >= len(gtoks) or not gtoks[i].startswith(prefix):
+                return False
+        else:
+            m = re.match(r"\d+", tok)
+            if not m:
+                return False
+            if i >= len(gtoks) or gtoks[i] != m.group(0):
+                return False
+    return True
+
+
+def _dll_version(path):
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(4 * 1024 * 1024)
+    except OSError:
+        return ""
+    # il version resource PE è UTF-16: ha priorità sulle stringhe ASCII sparse nel binario
+    for found in (re.findall(r"(\d+\.\d+\.\d+\.\d+)", raw.decode("utf-16le", errors="ignore")),
+                  [x.decode("ascii", "ignore") for x in re.findall(rb"(\d+\.\d+\.\d+\.\d+)", raw)]):
+        if found:
+            counts = Counter(found)
+            return max(counts.items(), key=lambda kv: (kv[1], tuple(int(x) for x in kv[0].split("."))))[0]
+    return ""
+
+
+def _harmony_scan(ctx, d, b):
+    """(version -> [mod labels]) per Paradox (pdx_mods) e profilo Thunderstore attivo."""
+    found = {}
+    base = paradox.locate(d)
+    if base is not None:
+        cache = paradox.cache_dir(base)
+        idx = paradox._cache_index(cache) if (cache / "pdx_mods_cache.json").is_file() else {}
+        root = cache / "pdx_mods"
+        if root.is_dir():
+            for folder in sorted(root.iterdir()):
+                if not folder.is_dir():
+                    continue
+                mid = folder.name.split("_", 1)[0]
+                label = str((idx.get(mid) or {}).get("displayName") or folder.name)
+                for dll in list(folder.glob("0Harmony.dll")) + list(folder.glob("*/0Harmony.dll")):
+                    ver = _dll_version(dll)
+                    if ver:
+                        found.setdefault(ver, set()).add(label)
+    try:
+        plugins = profiles.profile_dir(ctx, ctx.active_profile) / "plugins"
+    except Exception:
+        plugins = None
+    if plugins and plugins.is_dir():
+        for folder in sorted(plugins.iterdir()):
+            if not folder.is_dir() or folder.name.startswith(".skyline-"):
+                continue
+            for dll in list(folder.glob("0Harmony.dll")) + list(folder.glob("*/0Harmony.dll")):
+                ver = _dll_version(dll)
+                if ver:
+                    found.setdefault(ver, set()).add(folder.name)
+    return found
+
+
+def run(ctx, d=None, b=None, refresh=False):
     L = ctx.lang
     d = d or steam.detect(ctx)
     b = b or bepinex.status(d.get("game_path"))
@@ -159,6 +236,105 @@ def run(ctx, d=None, b=None):
         t(L, "{playsets} playset leggibili · {size} scaricati localmente · {path}",
           playsets=len(pdx.get("playsets", [])), size=pdx.get("total_size_h", "0 B"),
           path=pdx.get("path", pdx.get("reason", ""))))
+    # --- Preflight CS2: log runtime, dump, dipendenze, versione gioco, Harmony ---
+    logs = cs2logs.scan(ctx, refresh=refresh, d=d)
+    if not logs["available"]:
+        add("runtime_logs", t(L, "Log di gioco CS2"), "info",
+            t(L, "Cartella dati CS2 non trovata: avvia il gioco almeno una volta."))
+    else:
+        loops = [f for f in logs["files"] if f.get("error_loop")]
+        with_err = [f for f in logs["files"] if f.get("errors")]
+        if loops:
+            f = max(loops, key=lambda x: x["errors"])
+            top = (f.get("top") or [{}])[0]
+            add("runtime_logs", t(L, "Loop di errori nei log di gioco"), "error",
+                t(L, "{file}: {count} errori, firma ripetuta {reps} volte · {sig}",
+                  file=f["name"], count=f["errors"], reps=top.get("count", 0), sig=top.get("signature", "")))
+        elif with_err:
+            f = max(with_err, key=lambda x: x["errors"])
+            add("runtime_logs", t(L, "Errori nei log di gioco"), "warn",
+                t(L, "{files} file con errori · più recente: {file} ({count} errori) · {last}",
+                  files=len(with_err), file=f["name"], count=f["errors"], last=f.get("latest_error", "")))
+        else:
+            add("runtime_logs", t(L, "Log di gioco senza errori"), "ok",
+                t(L, "{count} file di log controllati (solo coda recente).", count=len(logs["files"])))
+    dumps = logs.get("crashes", {}).get("dumps", [])
+    if dumps:
+        latest = dumps[0]
+        add("crash_dumps", t(L, "Dump di crash presenti"), "warn",
+            t(L, "{count} dump in crashpad · più recente: {name} ({size}) · un dump può essere dell'error reporter, non è prova certa di crash.",
+              count=len(dumps), name=latest["name"], size=human_size(latest["size"])))
+    elif logs["available"]:
+        add("crash_dumps", t(L, "Nessun dump di crash"), "ok",
+            t(L, "Nessun dump Crashpad/Backtrace trovato per CS2."))
+    pdx_active = next((ps for ps in pdx.get("playsets", []) if ps.get("active")), None)
+    if pdx.get("present") and pdx_active:
+        enabled_ids = {str(m["id"]) for m in pdx_active.get("mods", []) if m.get("enabled")}
+        missing = []
+        for m in pdx_active.get("mods", []):
+            if not m.get("enabled"):
+                continue
+            for dep in m.get("dependencies", []):
+                did = str(dep.get("id") or "")
+                if not did or dep.get("type", "MOD") != "MOD":
+                    continue
+                if did not in enabled_ids:
+                    missing.append((m.get("name") or m["id"], did, dep.get("name") or did))
+        if missing:
+            examples = "; ".join(f"{a} → {c} ({b})" for a, b, c in missing[:4])
+            add("mod_deps", t(L, "Dipendenze Paradox mancanti o disattivate"), "error",
+                t(L, "{count} dipendenze mancanti nel playset attivo: {list}", count=len(missing), list=examples))
+        else:
+            add("mod_deps", t(L, "Dipendenze Paradox soddisfatte"), "ok",
+                t(L, "Tutte le dipendenze delle mod abilitate sono presenti e attive."))
+        gv = logs.get("game_version") or ""
+        if not gv:
+            add("mod_game_version", t(L, "Versione gioco per le mod"), "info",
+                t(L, "Versione gioco non rilevata (continue_game.json assente): confronto non eseguito."))
+        else:
+            base = paradox.locate(d)
+            cache = paradox.cache_dir(base) if base else None
+            idx = paradox._cache_index(cache) if cache and (cache / "pdx_mods_cache.json").is_file() else {}
+            bad = []
+            for m in pdx_active.get("mods", []):
+                if not m.get("enabled"):
+                    continue
+                req = str((idx.get(str(m["id"])) or {}).get("requiredGameVersion") or "")
+                if req and not _req_matches(req, gv):
+                    bad.append(f"{m.get('name') or m['id']} ({req})")
+            if bad:
+                add("mod_game_version", t(L, "Mod per una versione diversa del gioco"), "warn",
+                    t(L, "{count} mod abilitate richiedono una versione diversa da {version}: {list}",
+                      count=len(bad), version=gv, list="; ".join(bad[:5])))
+            else:
+                add("mod_game_version", t(L, "Mod compatibili con la versione del gioco"), "ok",
+                    t(L, "Gioco {version}: nessuna mod abilitata richiede una minor diversa.", version=gv))
+    else:
+        add("mod_deps", t(L, "Dipendenze Paradox"), "info",
+            t(L, "Playset Paradox non disponibile: controllo dipendenze non eseguito."))
+    try:
+        harmony = _harmony_scan(ctx, d, b)
+    except Exception:
+        harmony = {}
+    if len(harmony) > 1:
+        detail = " · ".join(f"{ver}: {', '.join(sorted(mods))}" for ver, mods in sorted(harmony.items(), key=lambda kv: tuple(int(x) for x in kv[0].split('.'))))
+        add("harmony_versions", t(L, "Versioni Harmony diverse tra le mod"), "warn",
+            t(L, "Le mod includono 0Harmony.dll in versioni diverse: {list}", list=detail))
+    elif harmony:
+        ver, mods = next(iter(harmony.items()))
+        core = ""
+        if b.get("installed") and b.get("doorstop_enabled") is not False and d.get("game_path"):
+            core = str(Path(d["game_path"]) / "BepInEx" / "core" / "0Harmony.dll")
+        if core and Path(core).is_file():
+            add("harmony_versions", t(L, "BepInEx può sovrascrivere Harmony"), "warn",
+                t(L, "Le mod includono Harmony {version} ({mods}) ma BepInEx è attivo con il proprio 0Harmony.dll (HarmonyX): può sovrascrivere la versione delle mod.",
+                  version=ver, mods=", ".join(sorted(mods))))
+        else:
+            add("harmony_versions", t(L, "Harmony coerente tra le mod"), "ok",
+                t(L, "Harmony {version} ({mods}); BepInEx non attivo o senza Harmony proprio.", version=ver, mods=", ".join(sorted(mods))))
+    else:
+        add("harmony_versions", t(L, "Nessuna DLL Harmony nelle mod"), "ok",
+            t(L, "Nessun 0Harmony.dll trovato nelle mod installate."))
     has_pt = bool(shutil.which("protontricks"))
     add("protontricks", t(L, "protontricks (facoltativo)"), "ok" if has_pt else "info",
         t(L, "Disponibile") if has_pt else t(L, "Non necessario per il fix tramite Steam."))
@@ -180,6 +356,7 @@ def run(ctx, d=None, b=None):
 
 def fix(ctx, fix_id):
     L = ctx.lang
+    cs2logs.invalidate()
     d = steam.detect(ctx)
     if fix_id == "install_bepinex":
         if not d["game_exists"]:

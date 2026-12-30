@@ -88,8 +88,9 @@ def seed(ctx, force=False):
         (game / "BepInEx" / "plugins").mkdir(parents=True, exist_ok=True)
         write_json(game / ".skyline-bepinex.json", {"version": "5.4.23.6 (demo)"})
 
-    # --- cache Paradox Mods finta (schema plausibile) ---
+    # --- cache Paradox Mods finta (schema moderno + storico/locali per il preflight) ---
     (userlow / "Saves").mkdir(parents=True, exist_ok=True)
+    _write(userlow / "continue_game.json", '{"rawGameVersion": "1.7.0f1"}')
     pdx_mods = {
         "75863": ("Extended Radio", "1.0.3", 4_500_000),
         "77250": ("Anarchy", "1.2.0", 1_200_000),
@@ -97,25 +98,68 @@ def seed(ctx, force=False):
         "81000": ("Better Bulldozer", "0.9.1", 900_000),
         "81001": ("Traffic", "1.1.0", 3_100_000),
     }
-    write_json(cache / "mod_directory.json", {
-        "rootPaths": [str(cache / "mods_subscribed")],
-        "mods": {mid: {"displayName": n, "installedVersion": v} for mid, (n, v, _) in pdx_mods.items()},
-    })
+    cache_items = []
+
+    def _rec(mid, ver, latest, req="1.7.*", deps=None, size=1_000_000, changelog=""):
+        name = pdx_mods[mid][0]
+        cache_items.append({
+            "source": "pdx_mods", "id": mid, "version": ver, "latestVersion": latest,
+            "userModVersion": ver, "displayName": name, "author": "Demo Author",
+            "size": size, "shortDescription": f"{name} (demo)", "description": f"{name} (demo)",
+            "installedDate": "2026-01-10T10:00:00.000Z", "latestUpdate": "2026-01-10T10:00:00.000Z",
+            "requiredGameVersion": req, "dependencies": deps or [], "changelog": changelog,
+            "rating": 4.5, "subscriptionsTotal": 1234, "tags": ["QoL"],
+            "thumbnailPath": "",
+        })
+
+    for mid, (name, ver, size) in pdx_mods.items():
+        deps = [{"id": "126542", "displayName": "Missing Pack", "type": "MOD"}] if mid == "80123" else []
+        req = "1.6.*" if mid == "81001" else "1.7.*"
+        _rec(mid, ver, ver, req=req, deps=deps, size=size)
+    # storico: Extended Radio aveva 1.0.2, ancora presente in HOLD_ALL
+    _rec("75863", "1.0.2", "1.0.3", size=4_400_000)
+    write_json(cache / "pdx_mods_cache.json", {"items": cache_items})
     write_json(cache / "playset_config.json", {
         "activePlaysetId": "ps-qol",
         "playsets": [
-            {"id": "ps-vanilla", "name": "Vanilla", "mods": []},
-            {"id": "ps-qol", "name": "QoL 2026", "mods": [
-                {"modId": 75863, "enabled": True}, {"modId": 77250, "enabled": True},
-                {"modId": 80123, "enabled": True}, {"modId": 81000, "enabled": False}]},
-            {"id": "ps-test", "name": "Test mod", "mods": [
-                {"modId": 81001, "enabled": True}, {"modId": 77250, "enabled": True}]},
+            {"id": "ps-vanilla", "modifiedWith": "Cities: Skylines II", "modifiedAt": "2026-01-10T10:00:00.000Z",
+             "presentation": {"name": "Vanilla"}, "mods": []},
+            {"id": "ps-qol", "modifiedWith": "Cities: Skylines II", "modifiedAt": "2026-01-10T10:00:00.000Z",
+             "presentation": {"name": "QoL 2026"}, "mods": [
+                {"source": "pdx_mods", "sourceId": "75863", "isEnabled": True},
+                {"source": "pdx_mods", "sourceId": "77250", "isEnabled": True},
+                {"source": "pdx_mods", "sourceId": "80123", "isEnabled": True},
+                {"source": "pdx_mods", "sourceId": "81000", "isEnabled": False}]},
+            {"id": "ps-test", "modifiedWith": "Cities: Skylines II", "modifiedAt": "2026-01-10T10:00:00.000Z",
+             "presentation": {"name": "Test mod"}, "mods": [
+                {"source": "pdx_mods", "sourceId": "81001", "isEnabled": True},
+                {"source": "pdx_mods", "sourceId": "77250", "isEnabled": True}]},
         ],
     })
-    for mid, (n, v, size) in pdx_mods.items():
-        _dummy(cache / "mods_subscribed" / f"{mid}_{v}" / f"{n.replace(' ', '')}.cok", size)
-    # una versione vecchia per dimostrare la pulizia cache
-    _dummy(cache / "mods_subscribed" / "75863_1.0.2" / "ExtendedRadio.cok", 4_400_000)
+    for mid, (name, ver, size) in pdx_mods.items():
+        folder = cache / "pdx_mods" / f"{mid}_{ver}"
+        _dummy(folder / f"{name.replace(' ', '')}.dll", size)
+    # Harmony in versioni diverse tra due mod
+    _write(cache / "pdx_mods" / "75863_1.0.3" / "0Harmony.dll", "fake harmony 2.2.2.0")
+    _write(cache / "pdx_mods" / "80123_2.1.4" / "0Harmony.dll", "fake harmony 2.3.3.0")
+    # versione vecchia locale per il ripristino Paradox (B)
+    _dummy(cache / "pdx_mods_HOLD_ALL" / "75863_1.0.2" / "ExtendedRadio.dll", 4_400_000)
+    _write(cache / "pdx_mods_HOLD_ALL" / "75863_1.0.2" / "old-version.txt", "1.0.2")
+
+    # --- log runtime e crash demo per il preflight ---
+    _write(userlow / "Player.log", "Unity 6000.0.0f1\n[INFO] Cities: Skylines II started\n[INFO] Loading done\n")
+    loop_lines = ["[2026-12-29 18:54:41,969] [INFO] Mod load"]
+    for i in range(230):
+        loop_lines.append(f"[2026-12-29 18:54:41,969] [ERROR] DemoMod road spawn failed: System.IndexOutOfRangeException at row {i}")
+    _write(userlow / "Logs" / "DemoMod.log", "\n".join(loop_lines) + "\n")
+    _write(userlow / "Logs" / "OtherMod.log",
+           "[ERROR] Asset bundle missing for Building 42\n[WARN] deprecated setting\n[ERROR] Asset bundle missing for Building 43\n")
+    crash_dir = userlow / ".cache" / "backtrace" / "crashpad" / "reports"
+    crash_dir.mkdir(parents=True, exist_ok=True)
+    (crash_dir / "demo-crash.dmp").write_bytes(b"MDMP" + b"0" * 2048)
+    rep_dir = userlow / "Logs" / ".ParkingLotTool-Logs" / "Crash"
+    rep_dir.mkdir(parents=True, exist_ok=True)
+    (rep_dir / "Crash_demo.zip").write_bytes(b"PK\x03\x04demo")
 
     # --- profili con mod Thunderstore VERE ---
     profiles.create(ctx, "Vanilla+", slug="default")

@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import bepinex, demo, diagnostics, paradox, profiles, steam, thunderstore
+from . import bepinex, cs2logs, demo, diagnostics, paradox, profiles, steam, thunderstore
 from . import __version__
 from .i18n import normalize, t
 from .util import LOCK, LOG, log_event
@@ -56,7 +56,15 @@ def make_handler(ctx):
 
     @route("GET", r"/api/diagnostics")
     def api_diag(q, body):
-        return diagnostics.run(ctx)
+        return diagnostics.run(ctx, refresh=q.get("refresh") == "1")
+
+    @route("GET", r"/api/runtime-logs")
+    def api_runtime_logs(q, body):
+        return cs2logs.scan(ctx, refresh=q.get("refresh") == "1")
+
+    @route("GET", r"/api/runtime-logs/read")
+    def api_runtime_log_read(q, body):
+        return cs2logs.read(ctx, q.get("id"), refresh=q.get("refresh") == "1")
 
     @route("POST", r"/api/fix")
     def api_fix(q, body):
@@ -163,6 +171,14 @@ def make_handler(ctx):
     def api_pdx_cleanup(q, body):
         return paradox.cleanup(ctx, steam.detect(ctx))
 
+    @route("GET", r"/api/paradox/versions")
+    def api_pdx_versions(q, body):
+        return paradox.get_mod_versions(ctx, q.get("id"))
+
+    @route("POST", r"/api/paradox/version/install")
+    def api_pdx_version_install(q, body):
+        return paradox.install_local_version(ctx, body.get("mod_id"), body.get("version"))
+
     @route("POST", r"/api/launch")
     def api_launch(q, body):
         d = steam.detect(ctx)
@@ -214,6 +230,7 @@ def make_handler(ctx):
             "profile": ctx.profiles_dir / profiles.profile_dir(ctx, ctx.active_profile).name,
             "log": Path(d["game_path"]) / "BepInEx" / "LogOutput.log" if d.get("game_path") else None,
             "paradox": Path(paradox.overview(ctx, d).get("path") or "") if paradox.locate(d) else None,
+            "cs2-logs": cs2logs.log_dir(ctx, d),
             "config": ctx.config_dir,
         }
         target = targets.get(kind)

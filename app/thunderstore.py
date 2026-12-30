@@ -1,7 +1,10 @@
 """Catalogo Thunderstore (community cities-skylines-ii) + installazione mod con
 risoluzione delle dipendenze. Cache su disco con TTL e snapshot offline di fallback."""
 import io
+import shutil
+import tempfile
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -12,6 +15,7 @@ from .util import (download, human_size, log_event, read_json, safe_extract_zip,
 
 CATALOG_URL = "https://thunderstore.io/c/cities-skylines-ii/api/v1/package/"
 TTL = 600  # secondi
+MAX_VERSIONS = 40
 SNAPSHOT = Path(__file__).resolve().parent.parent / "data" / "catalog_snapshot.json"
 _MEM = {"packages": None, "meta": None}
 
@@ -47,7 +51,7 @@ def _normalize(pkgs):
             },
             "versions": [{"version": v["version_number"], "url": v["download_url"],
                           "size": v.get("file_size", 0), "date": v.get("date_created", ""),
-                          "deps": v.get("dependencies", [])} for v in versions[:8]],
+                          "deps": v.get("dependencies", [])} for v in versions[:MAX_VERSIONS]],
         })
     out.sort(key=lambda x: -x["downloads"])
     return out
@@ -121,15 +125,47 @@ def _resolve(pkgs, full_name, version=None):
     return order
 
 
+def _staging_replace(plugins_root, dest, data):
+    """Estrae in una directory temporanea e sostituisce `dest` solo a estrazione riuscita."""
+    plugins_root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".skyline-staging-", dir=plugins_root))
+    old = None
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            n = safe_extract_zip(zf, staging)
+        if dest.exists():
+            old = plugins_root / f".skyline-old-{uuid.uuid4().hex}"
+            shutil.move(str(dest), str(old))
+        try:
+            shutil.move(str(staging), str(dest))
+        except Exception:
+            if old and old.exists() and not dest.exists():
+                shutil.move(str(old), str(dest))
+            raise
+        if old and old.exists():
+            safe_rmtree(old, plugins_root)
+        return n
+    finally:
+        if staging.exists():
+            safe_rmtree(staging, plugins_root)
+
+
 def install(ctx, profile_slug, full_name, version=None):
-    """Installa una mod (e dipendenze) nel profilo. BepInExPack → installa BepInEx nel gioco."""
+    """Installa una mod (e dipendenze) nel profilo, anche una versione precedente."""
     from . import steam as steam_mod
     pkgs, _ = catalog(ctx)
-    if get_pkg(pkgs, full_name) is None:
+    pkg = get_pkg(pkgs, full_name)
+    if pkg is None:
         raise RuntimeError(t(ctx.lang, "Pacchetto non trovato: {name}", name=full_name))
+    if version is not None and version != pkg["latest"]["version"] and not any(
+            v["version"] == version for v in pkg["versions"]):
+        raise RuntimeError(t(ctx.lang, "Versione non trovata: {version}", version=version))
     d = steam_mod.detect(ctx)
     mods = profiles.load_mods(ctx, profile_slug)
-    report = {"installed": [], "skipped": [], "bepinex": None, "warnings": []}
+    before = dict(mods.get(full_name) or {})
+    report = {"installed": [], "skipped": [], "bepinex": None, "warnings": [],
+              "previous_version": before.get("version"), "changed": False}
+    plugins_root = profiles.profile_dir(ctx, profile_slug) / "plugins"
     for p, v in _resolve(pkgs, full_name, version):
         fn = p["full_name"]
         if p["owner"] == "BepInEx" and p["name"] == "BepInExPack":
@@ -141,26 +177,31 @@ def install(ctx, profile_slug, full_name, version=None):
             else:
                 report["warnings"].append("BepInExPack richiesto ma gioco non trovato: installa BepInEx dalla Diagnostica")
             continue
+        if not profiles.valid_mod_dir(fn):
+            raise RuntimeError(t(ctx.lang, "Pacchetto non valido: {name}", name=fn))
         existing = mods.get(fn)
         if existing and existing["version"] == v["version"]:
             report["skipped"].append(f"{fn} {v['version']} (già presente)")
             continue
-        dest = profiles.profile_dir(ctx, profile_slug) / "plugins" / fn
-        if dest.exists():
-            safe_rmtree(dest, profiles.profile_dir(ctx, profile_slug) / "plugins")
+        dest = plugins_root / fn
         data = download(v["url"], timeout=180)
-        n = safe_extract_zip(zipfile.ZipFile(io.BytesIO(data)), dest)
-        mods[fn] = {
+        n = _staging_replace(plugins_root, dest, data)
+        meta = dict(existing or {})
+        meta.update({
             "full_name": fn, "name": p["name"], "owner": p["owner"],
-            "version": v["version"], "enabled": True,
+            "version": v["version"], "enabled": (existing or {}).get("enabled", True),
             "description": p["description"], "icon": p["icon"],
             "deps": v["deps"], "size": v["size"], "files": n,
-            "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "installed_at": (existing or {}).get("installed_at") or time.strftime("%Y-%m-%d %H:%M:%S"),
             "source": "thunderstore",
-        }
+        })
+        mods[fn] = meta
         report["installed"].append(f"{fn} {v['version']} ({human_size(v['size'])})")
         log_event("install", f"Installata {fn} {v['version']} nel profilo '{profile_slug}'")
     profiles.save_mods(ctx, profile_slug, mods)
+    after = mods.get(full_name)
+    report["version"] = after.get("version") if after else None
+    report["changed"] = bool(before and after and before.get("version") != after.get("version"))
     profiles.maybe_auto_apply(ctx)
     return report
 
@@ -183,17 +224,9 @@ def remove(ctx, profile_slug, full_name):
 
 def update(ctx, profile_slug, full_name):
     mods = profiles.load_mods(ctx, profile_slug)
-    old = mods.get(full_name)
-    if not old:
+    if full_name not in mods:
         raise RuntimeError(t(ctx.lang, "Mod non presente nel profilo"))
-    was_enabled = old.get("enabled", True)
-    rep = install(ctx, profile_slug, full_name)
-    mods = profiles.load_mods(ctx, profile_slug)
-    if full_name in mods:
-        mods[full_name]["enabled"] = was_enabled
-        profiles.save_mods(ctx, profile_slug, mods)
-        profiles.maybe_auto_apply(ctx)
-    return rep
+    return install(ctx, profile_slug, full_name)
 
 
 def set_enabled(ctx, profile_slug, full_name, enabled):

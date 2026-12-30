@@ -78,8 +78,14 @@ rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
 | **Skyve 风格配置档** | 多个配置档（Vanilla+、Modded、Test…），启用/复制/删除，应用时同步到 `BepInEx/plugins` |
 | **更新** | 比较已安装版本 ↔ 最新版本，支持单个或批量更新 |
 | **Paradox Mods** | 读取前缀中的 `playset_config.json` / `mod_directory.json`，激活 playset，逐个模组开/关，清理旧版本，自动备份 |
-| **诊断** | 13 项兼容性检查及自动修复 + Linux/Proton 说明（ProtonDB、日志、游戏更新…） |
+| **诊断** | 18 项兼容性检查及自动修复 + Linux/Proton 说明（ProtonDB、日志、游戏更新…） |
 | **启动游戏** | 直接从界面执行 `steam -applaunch 949230`（或通过 Flatpak） |
+
+## 🔎 CS2 预检与模组版本
+
+- **日志与崩溃**：诊断仅读取 `Player.log`、`Player-prev.log` 和 `Logs/*.log` 的最近尾部，检测错误循环、崩溃转储/报告、缺失的 Paradox 依赖项、混用的 Harmony 版本以及面向不同游戏版本的模组。多日志查看器支持筛选和搜索。
+- **Thunderstore**：每个模组最多保留 40 个版本；在**我的模组** → **版本**中可更新或回退到旧版本。启用/禁用状态会被保留，只有解压成功后才替换旧版本。
+- **Paradox**：模组详情显示版本历史和更新日志。如果某个版本已存在于本地磁盘（`pdx_mods`、`mods_subscribed`、`HOLD_*` 文件夹），可以在关闭游戏后恢复：Skyline 会将当前文件夹备份到 `.cache/Mods/.skyline-backups/`。Paradox 启动器下次启动时可能会重新下载最新版本；Skyline 不会直接下载 Paradox 模组。
 
 ## 🧭 推荐首次设置
 

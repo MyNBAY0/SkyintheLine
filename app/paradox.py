@@ -4,7 +4,10 @@ Percorso: <pfx>/drive_c/users/steamuser/AppData/LocalLow/Colossal Order/Cities S
 File: playset_config.json, pdx_mods_cache.json, pdx_mods/ e mods_subscribed/.
 Supporta lo schema moderno del gioco (presentation/sourceId/isEnabled) e quello legacy della demo.
 Ogni scrittura crea un backup .bak e usa scrittura atomica; la sync in-game puo sovrascrivere."""
+import datetime
+import os
 import re
+import shutil
 from pathlib import Path
 
 from .i18n import t
@@ -189,14 +192,79 @@ def _folder_entries(cache, idx, legacy_idx):
     return entries
 
 
-def _playet_mod(m, idx, legacy_idx):
+def _all_cache_records(cache):
+    """Tutti i record di pdx_mods_cache.json raggruppati per id (storico versioni)."""
+    raw = read_json(cache / "pdx_mods_cache.json")
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    if isinstance(items, dict):
+        items = list(items.values())
+    out = {}
+    if isinstance(items, list):
+        for it in items:
+            if not isinstance(it, dict) or it.get("id") is None:
+                continue
+            if it.get("source", "pdx_mods") != "pdx_mods":
+                continue
+            out.setdefault(str(it["id"]), []).append(it)
+    return out
+
+
+def _pdx_folders(cache, mod_id):
+    root = cache / "pdx_mods"
+    out = []
+    if not root.is_dir():
+        return out
+    pat = re.compile(rf"^{re.escape(str(mod_id))}_(.+)$")
+    for p in root.iterdir():
+        if p.is_dir():
+            m = pat.match(p.name)
+            if m:
+                out.append((m.group(1), p))
+    return out
+
+
+def _installed_version(cache, idx, mod_id):
+    """Versione installata: cartella della versione cache piu' alta, altrimenti
+    la cartella piu' recente in pdx_mods, altrimenti la versione di cache."""
+    info = idx.get(str(mod_id)) or {}
+    cache_v = str(info.get("version") or "")
+    folders = _pdx_folders(cache, mod_id)
+    if cache_v and any(v == cache_v for v, _ in folders):
+        return cache_v
+    if folders:
+        return max(folders, key=lambda fv: _ver_key(fv[0]))[0]
+    return cache_v
+
+
+def _utc_ms():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
+
+
+def _stamp(ps):
+    ps["modifiedAt"] = _utc_ms()
+
+
+def _raw_playsets(pd):
+    for k in PLAYSET_KEYS:
+        if isinstance(pd.get(k), list):
+            return k, pd[k]
+    for k, v in pd.items():
+        if isinstance(v, list) and v and isinstance(v[0], dict) and "name" in v[0] and any(
+                kk in v[0] for kk in ("id", "playsetId", "playsetID")):
+            return k, v
+    return None, None
+
+
+def _playet_mod(m, idx, legacy_idx, cache=None):
     mid = m["id"]
     info = idx.get(mid)
     if info:
         lv = str(info.get("latestVersion") or info.get("version") or "")
-        iv = str(info.get("version") or "")
+        iv = _installed_version(cache, idx, mid) if cache is not None else str(info.get("version") or "")
         tags = [str(x.get("displayName") or x.get("id") or "") for x in (info.get("tags") or []) if isinstance(x, dict)]
-        deps = [{"id": str(x.get("id") or ""), "name": str(x.get("displayName") or x.get("id") or "")}
+        deps = [{"id": str(x.get("id") or ""), "name": str(x.get("displayName") or x.get("id") or ""),
+                 "type": str(x.get("type") or "MOD")}
                 for x in (info.get("dependencies") or []) if isinstance(x, dict)]
         return {
             "id": mid, "enabled": m["enabled"], "source": m.get("source", "pdx_mods"),
@@ -244,7 +312,7 @@ def overview(ctx, d):
         sizes[s["id"]] = max(sizes.get(s["id"], 0), s["size"])
     for ps in playsets:
         ps["active"] = str(ps["id"]) == str(active)
-        ps["mods"] = [_playet_mod(m, idx, legacy_idx) for m in ps["mods"]]
+        ps["mods"] = [_playet_mod(m, idx, legacy_idx, cache) for m in ps["mods"]]
         ps["enabled_count"] = sum(1 for m in ps["mods"] if m["enabled"])
         ps["mod_count"] = len(ps["mods"])
 
@@ -301,6 +369,15 @@ def set_active(ctx, d, playset_id):
     key = next((k for k in ACTIVE_KEYS if k in pd), "activePlaysetId")
     old = pd.get(key)
     pd[key] = int(playset_id) if isinstance(old, int) and str(playset_id).isdigit() else str(playset_id)
+    _, raw_list = _raw_playsets(pd)
+    if raw_list is not None:
+        old_s, new_s = str(old), str(playset_id)
+        for ps in raw_list:
+            if not isinstance(ps, dict):
+                continue
+            pid = str(ps.get("id") or ps.get("playsetId") or ps.get("playsetID") or "")
+            if pid == new_s or (pid == old_s and old_s != new_s):
+                _stamp(ps)
     backup_file(f)
     write_json(f, pd)
     log_event("paradox", f"Playset Paradox attivo → '{playset_id}' (backup creato)")
@@ -333,6 +410,7 @@ def toggle_mod(ctx, d, playset_id, mod_id):
                 else:
                     m["enabled"] = not bool(m.get("enabled", True))
                     new = m["enabled"]
+                _stamp(ps)
                 backup_file(f)
                 write_json(f, pd)
                 log_event("paradox", f"Mod Paradox {mod_id} → {'on' if new else 'off'} nel playset {playset_id}")
@@ -345,6 +423,7 @@ def toggle_mod(ctx, d, playset_id, mod_id):
             else:
                 mods[str(mod_id)] = not bool(mv)
                 new = mods[str(mod_id)]
+            _stamp(ps)
             backup_file(f)
             write_json(f, pd)
             return {"id": str(mod_id), "enabled": new}
@@ -404,3 +483,197 @@ def cleanup(ctx, d):
                 freed += old["size"]
     log_event("paradox", f"Pulizia cache Paradox: {len(removed)} vecchie versioni, {human_size(freed)} liberati")
     return {"removed": removed, "freed": freed, "freed_h": human_size(freed)}
+
+
+LOCAL_ROOTS = ("pdx_mods", "mods_subscribed", "pdx_mods_HOLD_ALL", "pdx_mods_SOSPESI", "pdx_mods_HOLD_B")
+_VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _local_version_dirs(cache, mod_id):
+    out = []
+    pat = re.compile(rf"^{re.escape(str(mod_id))}_(.+)$")
+    for root_name in LOCAL_ROOTS:
+        root = cache / root_name
+        if not root.is_dir():
+            continue
+        try:
+            children = sorted(root.iterdir())
+        except OSError:
+            continue
+        for p in children:
+            if not p.is_dir():
+                continue
+            m = pat.match(p.name)
+            if m:
+                out.append({"root": root_name, "folder": p.name, "path": p, "version": m.group(1)})
+    return out
+
+
+def _mod_versions(cache, idx, mod_id, records_map=None):
+    mod_id = str(mod_id)
+    info = idx.get(mod_id) or {}
+    records_map = records_map if records_map is not None else _all_cache_records(cache)
+    installed = _installed_version(cache, idx, mod_id)
+    latest = str(info.get("latestVersion") or "")
+    if not latest:
+        latest = max((str(r.get("latestVersion") or r.get("version") or "") for r in records_map.get(mod_id, [])),
+                     key=_ver_key, default="")
+    versions = {}
+    for r in records_map.get(mod_id, []):
+        v = str(r.get("version") or "")
+        if not v:
+            continue
+        cur = versions.get(v, {})
+        changelog = r.get("changelog")
+        versions[v] = {
+            **cur,
+            "version": v,
+            "userModVersion": str(r.get("userModVersion") or cur.get("userModVersion") or ""),
+            "date": str(r.get("latestUpdate") or r.get("timestamp") or cur.get("date") or ""),
+            "size": int(r.get("size") or cur.get("size") or 0),
+            "requiredGameVersion": str(r.get("requiredGameVersion") or cur.get("requiredGameVersion") or ""),
+            "dependencies": r.get("dependencies") if isinstance(r.get("dependencies"), list) else cur.get("dependencies", []),
+            "changelog": changelog if changelog not in (None, "") else cur.get("changelog", []),
+        }
+    local_dirs = _local_version_dirs(cache, mod_id)
+    by_ver = {}
+    for d in local_dirs:
+        by_ver.setdefault(d["version"], []).append(d)
+        if d["version"] not in versions:
+            versions[d["version"]] = {
+                "version": d["version"], "userModVersion": "", "date": "",
+                "size": _stats(d["path"])[0], "requiredGameVersion": "",
+                "dependencies": [], "changelog": [],
+            }
+    out = []
+    for v, rec in sorted(versions.items(), key=lambda kv: _ver_key(kv[0]), reverse=True):
+        dirs = by_ver.get(v, [])
+        sources = sorted({d["root"] for d in dirs}, key=lambda x: LOCAL_ROOTS.index(x) if x in LOCAL_ROOTS else 99)
+        out.append({
+            **rec,
+            "latest": bool(latest and v == latest),
+            "installed": bool(v == installed),
+            "current": bool(v == installed),
+            "local": sources,
+            "sources": [{"root": d["root"], "folder": d["folder"]} for d in dirs],
+            "available": bool(dirs),
+        })
+    return {"mod_id": mod_id, "installed_version": installed, "latest_version": latest,
+            "versions": out}
+
+
+def get_mod_versions(ctx, mod_id):
+    mid = str(mod_id or "").strip()
+    if not mid.isdigit():
+        raise RuntimeError(t(ctx.lang, "ID mod non valido"))
+    base = locate(steam_detect(ctx))
+    if base is None or not cache_dir(base).is_dir():
+        raise RuntimeError(t(ctx.lang, "Cache Paradox non inizializzata: avvia il gioco e apri Paradox Mods almeno una volta."))
+    cache = cache_dir(base)
+    idx = _cache_index(cache)
+    records = _all_cache_records(cache)
+    pd = read_json(cache / "playset_config.json") or {}
+    playsets, active, _ = _extract_playsets(pd)
+    in_active = any(str(m["id"]) == mid for ps in playsets if str(ps["id"]) == str(active) for m in ps["mods"])
+    if mid not in idx and mid not in records and not in_active and not _local_version_dirs(cache, mid):
+        raise RuntimeError(t(ctx.lang, "Mod non trovata nella cache Paradox"))
+    res = _mod_versions(cache, idx, mid, records)
+    rec = idx.get(mid) or next(iter(records.get(mid, [])), {}) or {}
+    res["name"] = str(rec.get("displayName") or f"Mod {mid}")
+    res["author"] = str(rec.get("author") or "")
+    return res
+
+
+def steam_detect(ctx):
+    from . import steam
+    return steam.detect(ctx)
+
+
+def _game_running():
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return False
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            raw = (p / "cmdline").read_bytes().lower()
+        except OSError:
+            continue
+        if b"cities2.exe" in raw:
+            return True
+    return False
+
+
+def install_local_version(ctx, mod_id, version):
+    mid = str(mod_id or "").strip()
+    ver = str(version or "").strip()
+    if not mid.isdigit():
+        raise RuntimeError(t(ctx.lang, "ID mod non valido"))
+    if not _VER_RE.match(ver) or ".." in ver:
+        raise RuntimeError(t(ctx.lang, "Versione non valida"))
+    if _game_running():
+        raise RuntimeError(t(ctx.lang, "Chiudi Cities: Skylines II prima di cambiare versione"))
+    base = locate(steam_detect(ctx))
+    if base is None or not cache_dir(base).is_dir():
+        raise RuntimeError(t(ctx.lang, "Cache Paradox non inizializzata: avvia il gioco e apri Paradox Mods almeno una volta."))
+    cache = cache_dir(base)
+    idx = _cache_index(cache)
+    records = _all_cache_records(cache)
+    installed = _installed_version(cache, idx, mid)
+    local_dirs = _local_version_dirs(cache, mid)
+    if mid not in idx and mid not in records and not local_dirs:
+        raise RuntimeError(t(ctx.lang, "Mod non trovata nella cache Paradox"))
+    if ver == installed:
+        raise RuntimeError(t(ctx.lang, "Questa versione è già quella installata"))
+    choices = [d for d in local_dirs if d["version"] == ver]
+    if not choices:
+        raise RuntimeError(t(ctx.lang, "Versione non disponibile in locale: scaricala prima dal launcher Paradox"))
+    src = choices[0]["path"]
+    size = _stats(src)[0]
+    try:
+        free = shutil.disk_usage(cache).free
+    except OSError:
+        free = 0
+    if free < size + 16 * 1024 * 1024:
+        raise RuntimeError(t(ctx.lang, "Spazio su disco insufficiente per il ripristino"))
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    pdx_root = cache / "pdx_mods"
+    pdx_root.mkdir(parents=True, exist_ok=True)
+    staging = cache / f".skyline-staging-{stamp}"
+    backup_dir = cache / ".skyline-backups" / stamp
+    dest = pdx_root / f"{mid}_{ver}"
+    moved = []
+    try:
+        shutil.copytree(src, staging)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        existing = [p for p in pdx_root.iterdir()
+                    if p.is_dir() and re.match(rf"^{re.escape(mid)}_.+$", p.name)]
+        try:
+            for old in existing:
+                shutil.move(str(old), str(backup_dir / old.name))
+                moved.append(old.name)
+            try:
+                shutil.move(str(staging), str(dest))
+            except Exception:
+                if dest.exists():
+                    safe_rmtree(dest, pdx_root)
+                raise
+        except Exception:
+            for name in reversed(moved):
+                b = backup_dir / name
+                if b.exists():
+                    try:
+                        shutil.move(str(b), str(pdx_root / name))
+                    except OSError:
+                        pass
+            if staging.exists():
+                safe_rmtree(staging, cache)
+            raise
+    except Exception:
+        if staging.exists():
+            safe_rmtree(staging, cache)
+        raise
+    log_event("paradox", f"Mod Paradox {mid} ripristinata alla versione {ver} (backup in {backup_dir})")
+    return {"installed_version": ver, "previous_version": installed,
+            "backup_path": str(backup_dir), "restart_required": True}

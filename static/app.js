@@ -143,7 +143,8 @@ const S = {
   tsQuery: "", tsCat: TS_ALL, tsSort: "downloads", tsShown: 24,
   modsQuery: "", modsFilter: "all",
   pdx: null, pdxSelected: null, pdxQuery: "", pdxFilter: "all", pdxSort: "name", pdxShown: 40,
-  logData: null, logFilter: "all",
+  logData: null, logFilter: "all", logSource: "bepinex", logRuntime: null, logQuery: "",
+  runtimeLogs: null, versionModalFn: null,
   logTimer: null, renderToken: 0,
 };
 const PAGES = [
@@ -407,6 +408,7 @@ function tsUpdateGrid() {
 }
 
 async function openTsDetail(fn) {
+  S.versionModalFn = null;
   if (!S.catalog) { try { S.catalog = await api("/api/catalog"); } catch { /* below */ } }
   const p = (S.catalog?.packages || []).find(x => x.full_name === fn);
   if (!p) { toast(esc(t("Pacchetto non trovato: {name}", { name: fn })), "err"); return; }
@@ -454,6 +456,44 @@ async function openTsDetail(fn) {
   `);
 }
 
+function verOlder(a, b) {
+  const p = s => String(s || "").split(/[.+-]/).map(x => parseInt(x, 10) || 0);
+  const x = p(a), y = p(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  }
+  return false;
+}
+
+async function openModVersions(fn) {
+  if (!S.catalog) { try { S.catalog = await api("/api/catalog"); } catch { /* below */ } }
+  const p = (S.catalog?.packages || []).find(x => x.full_name === fn);
+  if (!p) { toast(esc(t("Pacchetto non trovato: {name}", { name: fn })), "err"); return; }
+  const mod = (S.mods?.mods || []).find(m => m.full_name === fn);
+  const inst = mod?.version;
+  const latest = p.latest;
+  const versions = (p.versions && p.versions.length ? p.versions : [latest]).map(v => {
+    const isLatest = v.version === latest.version;
+    const current = inst === v.version;
+    const btn = current
+      ? `<button class="btn btn-ok btn-sm" disabled>${icon("check", 13)} ${esc(t("Installata"))}</button>`
+      : `<button class="btn ${isLatest ? "btn-primary" : ""} btn-sm" data-action="ts-install" data-fn="${esc(p.full_name)}" data-version="${esc(v.version)}">${icon("download", 13)} ${esc(t("Installa"))}</button>`;
+    return `<div class="version-row">
+      <div><span class="mono version-tag">v${esc(v.version)}</span>${isLatest ? ` <span class="badge badge-accent">${esc(t("ultima"))}</span>` : ""}
+        <div class="tiny muted">${esc(fmtDate(v.date))} · ${fmtSize(v.size)}${v.deps?.length ? " · " + esc(t("· {count} dipendenze", { count: v.deps.length })) : ""}</div></div>
+      ${btn}</div>`;
+  }).join("");
+  S.versionModalFn = fn;
+  openOverlay(`
+    <button type="button" class="overlay-close btn btn-ghost btn-icon" data-action="close-modal" title="${esc(t("Chiudi"))}" aria-label="${esc(t("Chiudi"))}">${icon("x", 18)}</button>
+    <div class="detail-title">${icon("layers", 20)} ${esc(t("Versioni di {name}", { name: p.name.replace(/_/g, " ") }))}</div>
+    <div class="muted small">${inst !== undefined ? esc(t("Installata: v{version}", { version: inst })) : esc(t("Non installata in questo profilo"))} · <span class="mono">${esc(fn)}</span></div>
+    <div class="detail-section"><h4>${icon("layers", 14)} ${esc(t("Scegli una versione"))}</h4>
+      <div class="version-list">${versions}</div></div>
+    <p class="small muted" style="margin-top:12px">${icon("info", 13)} ${esc(t("Cambiare versione non cambia lo stato attivo/disattivato della mod. Se qualcosa va storto la versione precedente resta intatta."))}</p>
+  `);
+}
+
 async function pageThunderstore(page, token) {
   if (!S.catalog) S.catalog = await api("/api/catalog");
   if (stale(token)) return;
@@ -496,6 +536,7 @@ function modsRowsHTML() {
         <div class="mod-row-sub">${esc(t("di {owner} · {size} · installata {date}", { owner: m.owner, size: fmtSize(m.size), date: m.installed_at || "" }))}${m.deps?.length ? " " + esc(t("· {count} dipendenze", { count: m.deps.length })) : ""}</div>
       </div>
       <div class="mod-row-actions">
+        <button class="btn btn-sm" data-action="mod-versions" data-fn="${esc(m.full_name)}" title="${esc(t("Versioni"))}">${icon("layers", 13)} ${esc(t("Versioni"))}</button>
         ${m.update_available ? `<button class="btn btn-sm" data-action="mod-update" data-fn="${esc(m.full_name)}">${icon("refresh", 13)} ${esc(t("Aggiorna"))}</button>` : ""}
         <button class="btn btn-danger btn-sm" data-action="mod-uninstall" data-fn="${esc(m.full_name)}" title="${esc(t("Disinstalla"))}">${icon("trash", 13)}</button>
       </div>
@@ -638,10 +679,31 @@ function pdxUpdateList() {
   });
 }
 
-function openPdxDetail(psId, mid) {
+async function openPdxDetail(psId, mid) {
   const ps = (S.pdx?.playsets || []).find(p => p.id === psId);
   const m = ps?.mods.find(x => x.id === mid);
   if (!m) return;
+  let vh = null, vhErr = "";
+  try { vh = await api(`/api/paradox/versions?id=${encodeURIComponent(mid)}`); }
+  catch (e) { vhErr = e.message; }
+  const verRows = vh ? (vh.versions || []).map(v => {
+    const cl = Array.isArray(v.changelog) ? v.changelog.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" · ") : String(v.changelog || "");
+    const btn = v.current
+      ? `<button class="btn btn-ok btn-sm" disabled>${icon("check", 13)} ${esc(t("Installata"))}</button>`
+      : v.available
+        ? `<button class="btn btn-sm" data-action="pdx-use-version" data-mid="${esc(mid)}" data-version="${esc(v.version)}" data-name="${esc(m.name)}">${icon("download", 13)} ${esc(t("Usa questa versione"))}</button>`
+        : `<span class="badge">${esc(t("Non in locale"))}</span>`;
+    return `<div class="version-row">
+      <div style="min-width:0"><span class="mono version-tag">v${esc(v.version)}</span>${v.userModVersion ? ` <span class="muted small">(${esc(v.userModVersion)})</span>` : ""}
+        ${v.latest ? ` <span class="badge badge-accent">${esc(t("ultima"))}</span>` : ""}
+        <div class="tiny muted">${esc(fmtDate(v.date))}${v.size ? " · " + fmtSize(v.size) : ""}${v.requiredGameVersion ? " · " + esc(t("gioco {version}", { version: v.requiredGameVersion })) : ""}${v.local?.length ? " · " + esc(t("locale: {roots}", { roots: v.local.join(", ") })) : ""}</div>
+        ${cl ? `<div class="tiny muted" style="margin-top:3px">${esc(cl.slice(0, 220))}</div>` : ""}</div>
+      ${btn}</div>`;
+  }).join("") : "";
+  const versionsSection = `<div class="detail-section"><h4>${icon("layers", 14)} ${esc(t("Versioni"))}</h4>
+    ${vh ? `<div class="version-list">${verRows || `<div class="version-row"><span class="muted small">${esc(t("Nessuna versione conosciuta"))}</span></div>`}</div>
+      <p class="small muted" style="margin-top:8px">${icon("info", 13)} ${esc(t("Il ripristino locale usa solo versioni già presenti sul disco e richiede il gioco chiuso. Il launcher Paradox può riscaricare la versione più recente al prossimo avvio."))}</p>`
+      : `<span class="muted small">${esc(vhErr || t("Storico versioni non disponibile"))}</span>`}</div>`;
   const tags = (m.tags || []).map(x => `<span class="badge">${esc(x)}</span>`).join("");
   const deps = (m.dependencies || []).map(d => `<div class="dep-row"><span class="mono">${esc(d.id)}</span> <span>${esc(d.name || "")}</span></div>`).join("");
   const links = [...(m.forum_links || []), ...(m.external_links || [])].map(l => {
@@ -672,6 +734,7 @@ function openPdxDetail(psId, mid) {
       <p class="detail-text">${esc(desc)}</p></div>
     <div class="detail-section"><h4>${icon("package", 14)} ${esc(t("Dipendenze"))}</h4>
       ${deps || `<span class="muted small">${esc(t("Nessuna dipendenza"))}</span>`}</div>
+    ${versionsSection}
     ${links ? `<div class="detail-section"><h4>${icon("link", 14)} ${esc(t("Link utili:"))}</h4><div class="detail-badges">${links}</div></div>` : ""}
   `);
 }
@@ -738,65 +801,104 @@ async function pageParadox(page, token) {
 }
 
 /* ---------- pagina: Diagnostica ---------- */
-function logEntriesFiltered(L, filter) {
+function logEntriesFiltered(L, filter, query) {
   const entries = L?.entries || [];
-  if (filter === "error") return entries.filter(e => e.level === "error" || e.level === "fatal");
-  if (filter === "warn") return entries.filter(e => e.level === "warning");
-  if (filter === "plugin") return entries.filter(e => /plugin|chainloader|loading \[|startup complete/i.test(e.message + " " + e.source));
-  return entries;
+  let out = entries;
+  if (filter === "error") out = out.filter(e => ["error", "fatal"].includes(e.level));
+  else if (filter === "warn") out = out.filter(e => ["warning", "warn"].includes(e.level));
+  else if (filter === "plugin") out = out.filter(e => /plugin|chainloader|loading \[|startup complete/i.test(e.message + " " + (e.source || "")));
+  const q = String(query || "").trim().toLowerCase();
+  if (q) out = out.filter(e => (e.message + " " + (e.source || "")).toLowerCase().includes(q));
+  return out;
+}
+
+function currentLog() {
+  return S.logSource === "bepinex" ? S.logData : S.logRuntime;
+}
+
+function logBodyHTML() {
+  const isBep = S.logSource === "bepinex";
+  const L = currentLog();
+  if (!L) return `<div class="empty" style="padding:30px">${icon("terminal", 32)}<p>${esc(t("Caricamento log…"))}</p></div>`;
+  const entries = logEntriesFiltered(L, S.logFilter, S.logQuery);
+  const lvlCls = lvl => ["error", "fatal"].includes(lvl) ? "error" : ["warn", "warning"].includes(lvl) ? "warn" : lvl === "debug" ? "debug" : "info";
+  if (!L.available) {
+    return isBep
+      ? `<div class="empty" style="padding:34px">${icon("terminal", 34)}<h3>${esc(t("Nessun log BepInEx disponibile"))}</h3><p>${esc(t("Il log BepInEx verrà creato dopo il primo avvio del gioco."))}</p></div>`
+      : `<div class="empty" style="padding:34px">${icon("terminal", 34)}<h3>${esc(t("Nessun log di gioco disponibile"))}</h3><p>${esc(t("Avvia il gioco almeno una volta per generare i log."))}</p></div>`;
+  }
+  if (!entries.length) return `<div class="empty" style="padding:30px">${icon("terminal", 32)}<p>${esc(t("Nessuna voce per questo filtro."))}</p></div>`;
+  return `<div class="log-entries">${entries.slice(-600).map(e => `<div class="log-entry lvl-${lvlCls(e.level)}">
+      <span class="log-line-no">${e.line}</span>
+      <span class="log-lvl">${esc(e.level)}</span>
+      <span class="log-src">${esc(e.source || "CS2")}</span>
+      <span class="log-msg">${esc(e.message)}</span>
+    </div>`).join("")}</div>`;
 }
 
 function renderLogModal() {
-  const L = S.logData;
-  if (!L) return;
+  if (!currentLog()) return;
+  const isBep = S.logSource === "bepinex";
+  const L = currentLog();
   const sum = L.summary || { entries: 0, errors: 0, warnings: 0, plugins: 0 };
   const f = S.logFilter || "all";
-  const entries = logEntriesFiltered(L, f);
-  const tabs = [["all", "Tutti"], ["error", "Errori"], ["warn", "Avvisi"], ["plugin", "Plugin caricati"]];
-  const lvlCls = lvl => ["error", "fatal"].includes(lvl) ? "error" : lvl === "warning" ? "warn" : lvl === "debug" ? "debug" : "info";
-  const body = !L.available
-    ? `<div class="empty" style="padding:34px">${icon("terminal", 34)}<h3>${esc(t("Nessun log BepInEx disponibile"))}</h3><p>${esc(t("Il log BepInEx verrà creato dopo il primo avvio del gioco."))}</p></div>`
-    : entries.length
-      ? `<div class="log-entries">${entries.slice(-600).map(e => `<div class="log-entry lvl-${lvlCls(e.level)}">
-          <span class="log-line-no">${e.line}</span>
-          <span class="log-lvl">${esc(e.level)}</span>
-          <span class="log-src">${esc(e.source)}</span>
-          <span class="log-msg">${esc(e.message)}</span>
-        </div>`).join("")}</div>`
-      : `<div class="empty" style="padding:30px">${icon("terminal", 32)}<p>${esc(t("Nessuna voce per questo filtro."))}</p></div>`;
+  const tabs = isBep
+    ? [["all", "Tutti"], ["error", "Errori"], ["warn", "Avvisi"], ["plugin", "Plugin caricati"]]
+    : [["all", "Tutti"], ["error", "Errori"], ["warn", "Avvisi"]];
+  const sources = [{ id: "bepinex", name: "BepInEx" }, ...((S.runtimeLogs?.files || []).map(x => ({ id: x.id, name: x.name })))];
+  const title = isBep ? t("Log di runtime BepInEx") : (L.name || t("Log di gioco CS2"));
   openOverlay(`
     <button type="button" class="overlay-close btn btn-ghost btn-icon" data-action="close-modal" title="${esc(t("Chiudi"))}" aria-label="${esc(t("Chiudi"))}">${icon("x", 18)}</button>
-    <div class="detail-title">${icon("terminal", 20)} ${esc(t("Log di runtime BepInEx"))}</div>
-    <div class="muted small mono log-path">${esc(L.path || "")}${L.available ? ` · ${esc(L.modified || "")} · ${fmtSize(L.size)}` : ""}</div>
+    <div class="detail-title">${icon("terminal", 20)} ${esc(title)}</div>
+    <div class="muted small mono log-path">${esc(isBep ? (L.path || "") : [L.modified, L.size ? fmtSize(L.size) : "", L.truncated ? t("solo coda recente") : ""].filter(Boolean).join(" · "))}${isBep && L.available ? ` · ${esc(L.modified || "")} · ${fmtSize(L.size)}` : ""}</div>
+    ${sources.length > 1 ? `<div class="toolbar toolbar-sub"><div class="seg" role="group">${sources.map(src => `<button type="button" class="seg-btn ${src.id === S.logSource ? "active" : ""}" data-action="log-source" data-source="${esc(src.id)}" aria-pressed="${src.id === S.logSource}">${esc(src.name)}</button>`).join("")}</div></div>` : ""}
     ${L.available ? `<div class="toolbar" style="margin-top:12px">
       <span class="chip">${esc(t("{count} voci", { count: sum.entries }))}</span>
       <span class="chip chip-err">${icon("x", 12)} ${esc(t("{count} errori", { count: sum.errors }))}</span>
       <span class="chip chip-warn">${icon("alert", 12)} ${esc(t("{count} avvisi", { count: sum.warnings }))}</span>
-      <span class="chip chip-ok">${icon("puzzle", 12)} ${esc(t("{count} plugin caricati", { count: sum.plugins }))}</span>
+      ${isBep ? `<span class="chip chip-ok">${icon("puzzle", 12)} ${esc(t("{count} plugin caricati", { count: sum.plugins || 0 }))}</span>` : ""}
     </div>` : ""}
     <div class="toolbar toolbar-sub">
       <div class="seg" role="group">${tabs.map(([k, l]) => `<button type="button" class="seg-btn ${k === f ? "active" : ""}" data-action="log-filter" data-filter="${k}" aria-pressed="${k === f}">${esc(t(l))}</button>`).join("")}</div>
+      ${L.available ? `<div class="search-wrap" style="max-width:220px">${icon("search", 14)}<input class="input" id="log-search" placeholder="${esc(t("Filtra nel log…"))}" value="${esc(S.logQuery)}" data-input="log-query"></div>` : ""}
       <div class="toolbar-end">
         ${L.available ? `<button class="btn btn-sm" data-action="log-copy">${icon("copy", 13)} ${esc(t("Copia log"))}</button>` : ""}
         <button class="btn btn-sm" data-action="log-refresh">${icon("refresh", 13)} ${esc(t("Aggiorna log"))}</button>
-        <button class="btn btn-sm" data-action="reveal" data-kind="log" title="${esc(t("Apri cartella log"))}">${icon("folder", 13)}</button>
+        <button class="btn btn-sm" data-action="reveal" data-kind="${isBep ? "log" : "cs2-logs"}" title="${esc(isBep ? t("Apri cartella log") : t("Apri cartella Log"))}">${icon("folder", 13)}</button>
       </div>
     </div>
-    <div class="log-viewer">${body}</div>
+    <div class="log-viewer" id="log-viewer">${logBodyHTML()}</div>
   `, "detail");
 }
 
 async function openLogModal(refresh = false) {
+  S.logSource = "bepinex"; S.logFilter = "all"; S.logQuery = "";
   if (refresh || !S.logData) {
     try { S.logData = await api("/api/logs"); } catch (e) { toast(esc(e.message), "err"); return; }
   }
+  if (!S.runtimeLogs) { try { S.runtimeLogs = await api("/api/runtime-logs"); } catch { /* opzionale */ } }
+  renderLogModal();
+}
+
+async function openRuntimeLogModal(id, refresh = false) {
+  S.logSource = id; S.logFilter = "all"; S.logQuery = "";
+  if (!S.runtimeLogs || refresh) {
+    try { S.runtimeLogs = await api(`/api/runtime-logs${refresh ? "?refresh=1" : ""}`); } catch (e) { toast(esc(e.message), "err"); return; }
+  }
+  try { S.logRuntime = await api(`/api/runtime-logs/read?id=${encodeURIComponent(id)}${refresh ? "&refresh=1" : ""}`); }
+  catch (e) { toast(esc(e.message), "err"); return; }
   renderLogModal();
 }
 
 async function pageDiag(page, token) {
-  const [diag, logs] = await Promise.all([api("/api/diagnostics"), api("/api/logs").catch(() => null)]);
+  const [diag, logs, runtime] = await Promise.all([
+    api("/api/diagnostics"),
+    api("/api/logs").catch(() => null),
+    api("/api/runtime-logs").catch(() => null),
+  ]);
   S.diag = diag;
   if (logs) S.logData = logs;
+  S.runtimeLogs = runtime;
   if (stale(token)) return;
   renderNav();
   const sum = diag.summary;
@@ -855,6 +957,39 @@ async function pageDiag(page, token) {
         <h3>${icon("terminal", 17)} ${esc(t("Log di runtime BepInEx"))}</h3>
         <p class="small muted">${esc(t("Nessun log BepInEx disponibile"))} · ${esc(t("Il log BepInEx verrà creato dopo il primo avvio del gioco."))}</p>
       </div>`;
+  const rt = runtime;
+  const crashList = rt ? [...(rt.crashes?.dumps || []).map(x => ({ ...x, kind: "dump" })), ...(rt.crashes?.reports || []).map(x => ({ ...x, kind: "report" }))].slice(0, 12) : [];
+  const runtimeCard = !rt || !rt.available
+    ? `<div class="card log-card section">
+        <h3>${icon("terminal", 17)} ${esc(t("Log di gioco CS2"))}</h3>
+        <p class="small muted">${esc(t("Cartella dati CS2 non trovata: avvia il gioco almeno una volta."))}</p>
+      </div>`
+    : `<div class="card log-card section">
+        <div class="log-card-head">
+          <div><h3 style="margin-bottom:4px">${icon("terminal", 17)} ${esc(t("Log di gioco CS2"))}</h3>
+            <div class="muted small">${esc(t("Letti solo gli ultimi 1 MiB di ogni log; il conteggio non copre file enormi oltre la coda."))}${rt.game_version ? " · " + esc(t("Gioco {version}", { version: rt.game_version })) : ""}</div></div>
+          <div class="toolbar-end">
+            <button class="btn btn-ghost" data-action="reveal" data-kind="cs2-logs" title="${esc(t("Apri cartella Log"))}">${icon("folder", 14)}</button>
+          </div>
+        </div>
+        ${(rt.files || []).length ? `<div class="runtime-list">${rt.files.map(f => `<div class="runtime-row">
+          <div class="runtime-main">
+            <div class="mod-row-title">${esc(f.name)} ${f.error_loop ? `<span class="badge badge-err">${esc(t("loop di errori"))}</span>` : ""}
+              <span class="badge">${esc(t("modifica"))} ${esc(f.modified || "—")}</span></div>
+            <div class="tiny muted">${fmtSize(f.size)} · ${esc(t("{count} errori", { count: f.errors || 0 }))} · ${esc(t("{count} avvisi", { count: f.warnings || 0 }))}</div>
+            ${f.latest_error ? `<div class="tiny log-last-err mono">${esc(f.latest_error)}</div>` : ""}
+          </div>
+          <button class="btn btn-sm btn-primary" data-action="runtime-open" data-id="${esc(f.id)}">${icon("terminal", 13)} ${esc(t("Apri"))}</button>
+        </div>`).join("")}</div>` : `<p class="small muted" style="margin-top:10px">${esc(t("Nessun log di gioco trovato."))}</p>`}
+        <div class="detail-section"><h4>${icon("alert", 14)} ${esc(t("Dump e report di crash"))}</h4>
+          ${crashList.length ? `<div class="version-list">${crashList.map(c => `<div class="version-row"><div>
+            <span class="badge ${c.kind === "dump" ? "badge-warn" : ""}">${esc(c.kind === "dump" ? t("dump") : t("report"))}</span>
+            <span class="mono small">${esc(c.name)}</span>
+            <div class="tiny muted">${esc(c.date || "—")} · ${fmtSize(c.size)}</div></div></div>`).join("")}</div>
+            <p class="small muted" style="margin-top:8px">${icon("info", 13)} ${esc(t("Un dump può essere generato anche dall'error reporter: non è prova certa di un crash."))}</p>`
+          : `<p class="small muted">${esc(t("Nessun dump o report di crash trovato."))}</p>`}
+        </div>
+      </div>`;
   page.innerHTML = `
   <div class="toolbar">
     <span class="chip chip-ok">${icon("check", 13)} ${sum.ok} OK</span>
@@ -863,6 +998,7 @@ async function pageDiag(page, token) {
     <span class="chip chip-info">${icon("info", 13)} ${esc(t("{count} info", { count: sum.info }))}</span>
     <div class="toolbar-end"><button class="btn" data-action="diag-refresh">${icon("refresh", 14)} ${esc(t("Riesegui controlli"))}</button></div>
   </div>
+  ${runtimeCard}
   ${logCard}
   <div class="card list-card section">${checks}</div>
   <div class="section-title">${icon("rocket", 15)} ${esc(t("Note di compatibilità Linux / Proton"))}</div>
@@ -973,6 +1109,12 @@ const actions = {
     const fn = el.dataset.fn;
     const body = { full_name: fn };
     if (el.dataset.version) body.version = el.dataset.version;
+    const cur = (S.mods?.mods || []).find(m => m.full_name === fn);
+    const fromVersions = !!S.versionModalFn;
+    if (el.dataset.version && cur && verOlder(el.dataset.version, cur.version)) {
+      const ok = await modal({ title: t("Tornare a una versione precedente?"), body: esc(t("Passare da v{from} a v{to}? La mod resta nel profilo; potrai tornare indietro.", { from: cur.version, to: el.dataset.version })), confirmLabel: t("Cambia versione") });
+      if (!ok) { if (fromVersions) await openModVersions(fn); else await openTsDetail(fn); return; }
+    }
     const r = await api("/api/mods/install", body);
     let msg = t("Installata <b>{name}</b>", { name: esc(fn + (el.dataset.version ? " " + el.dataset.version : "")) });
     if (r.installed.length > 1) msg += " " + esc(t("+ {count} dipendenze", { count: r.installed.length - 1 }));
@@ -980,7 +1122,8 @@ const actions = {
     toast(msg, "ok");
     r.warnings?.forEach(w => toast(esc(w), "warn", 6000));
     await refreshCore();
-    if ($(".detail-overlay")) await openTsDetail(fn);
+    if (fromVersions) await openModVersions(fn);
+    else if ($(".detail-overlay")) await openTsDetail(fn);
     else if ($("#ts-grid")) { const sc = $("#page").scrollTop; tsUpdateGrid(); $("#page").scrollTop = sc; }
   }),
   "ts-more": () => { S.tsShown += 24; tsUpdateGrid(); },
@@ -991,6 +1134,7 @@ const actions = {
     if (S.page === "thunderstore") render();
   }),
   "mods-filter": el => { S.modsFilter = el.dataset.filter; renderModsList(); },
+  "mod-versions": async el => { await openModVersions(el.dataset.fn); },
   "mod-update": async el => withBusy(el, async () => {
     await api("/api/mods/update", { full_name: el.dataset.fn });
     toast(t("<b>{name}</b> aggiornata", { name: esc(el.dataset.fn) }), "ok");
@@ -1052,6 +1196,16 @@ const actions = {
   "pdx-filter": el => { S.pdxFilter = el.dataset.filter; S.pdxShown = 40; pdxUpdateList(); },
   "pdx-more": () => { S.pdxShown += 40; pdxUpdateList(); },
   "pdx-detail": el => openPdxDetail(el.dataset.ps, el.dataset.mid),
+  "pdx-use-version": async el => {
+    const ok = await modal({ title: t("Ripristinare questa versione?"), body: esc(t("La mod Paradox «{name}» passerà alla versione {version} usando una copia locale, con backup della versione attuale. Chiudi il gioco prima di procedere. Il launcher Paradox può riscaricare la versione più recente al prossimo avvio.", { name: el.dataset.name, version: el.dataset.version })), confirmLabel: t("Usa questa versione") });
+    if (!ok) return;
+    await withBusy(el, async () => {
+      const r = await api("/api/paradox/version/install", { mod_id: el.dataset.mid, version: el.dataset.version });
+      toast(esc(t("Versione {version} ripristinata · backup: {path}", { version: r.installed_version, path: r.backup_path })), "ok", 6000);
+      closeModalRoot();
+      await refreshCore(); render();
+    });
+  },
   "pdx-activate": async (el, e) => {
     e.stopPropagation();
     const ok = await modal({ title: t("Attivare il playset?"), body: esc(t("Il playset «{name}» diventerà attivo nel file locale del gioco. Viene creato un backup .bak. La sync Paradox in-game potrebbe sovrascriverlo.", { name: el.dataset.name })), confirmLabel: t("Attiva") });
@@ -1076,15 +1230,21 @@ const actions = {
     toast(esc(r.msg), "ok", 6000);
     await refreshCore(); render();
   }),
-  "diag-refresh": async el => withBusy(el, async () => { await refreshCore(); render(); toast(esc(t("Controlli rieseguiti")), "ok", 2000); }),
+  "diag-refresh": async el => withBusy(el, async () => { await api("/api/runtime-logs?refresh=1").catch(() => null); await refreshCore(); render(); toast(esc(t("Controlli rieseguiti")), "ok", 2000); }),
   "log-open": () => openLogModal(false),
-  "log-refresh": () => openLogModal(true),
+  "log-refresh": () => S.logSource === "bepinex" ? openLogModal(true) : openRuntimeLogModal(S.logSource, true),
   "log-filter": el => { S.logFilter = el.dataset.filter; renderLogModal(); },
+  "log-source": el => {
+    const src = el.dataset.source;
+    S.logSource = src; S.logFilter = "all"; S.logQuery = "";
+    if (src === "bepinex") renderLogModal(); else openRuntimeLogModal(src);
+  },
+  "runtime-open": el => openRuntimeLogModal(el.dataset.id),
   "log-copy": () => {
-    const L = S.logData;
+    const L = currentLog();
     if (!L) return;
-    const entries = logEntriesFiltered(L, S.logFilter);
-    copyText(entries.length ? entries.map(e => `[${e.line}] [${e.level}] ${e.source}: ${e.message}`).join("\n") : (L.lines || []).join("\n"));
+    const entries = logEntriesFiltered(L, S.logFilter, S.logQuery);
+    copyText(entries.length ? entries.map(e => `[${e.line}] [${e.level}] ${e.source || "CS2"}: ${e.message}`).join("\n") : (L.lines || []).join("\n"));
   },
   "settings-save": async el => withBusy(el, async () => {
     const newLang = $("#set-lang")?.value || LANG;
@@ -1142,6 +1302,11 @@ const inputs = {
   "pdx-search": el => {
     clearTimeout(pdxSearchDeb);
     pdxSearchDeb = setTimeout(() => { S.pdxQuery = el.value; S.pdxShown = 40; pdxUpdateList(); }, 180);
+  },
+  "log-query": el => {
+    S.logQuery = el.value;
+    const box = $("#log-viewer");
+    if (box) box.innerHTML = logBodyHTML();
   },
 };
 

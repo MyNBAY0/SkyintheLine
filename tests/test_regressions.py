@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import Ctx
-from app import bepinex, diagnostics, launch_options, paradox, profiles, steam, util, vdf
+from app import bepinex, cs2logs, diagnostics, launch_options, paradox, profiles, steam, thunderstore, util, vdf
 
 GOOD = 'WINEDLLOVERRIDES="winhttp=n,b" %command%'
 APPID = "949230"
@@ -410,6 +411,267 @@ def test_bepinex_read_log(tmp):
     assert r["summary"]["errors"] == 1 and r["summary"]["warnings"] == 1
     assert r["entries"][-1]["level"] == "error" and r["entries"][-1]["source"] == "TestMod"
     assert bepinex.read_log(str(tmp / "missing"))["available"] is False
+
+
+
+def _cs2_base(root):
+    return (Path(root) / "drive_c" / "users" / "steamuser" / "AppData" / "LocalLow" /
+            "Colossal Order" / "Cities Skylines II")
+
+
+def _zip_bytes(entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_cs2logs_scanner_bounded_and_loop(tmp):
+    pfx = tmp / "pfx"
+    base = _cs2_base(pfx)
+    (base / "Logs").mkdir(parents=True)
+    head = "".join(f"[ERROR] early failure {i}\n" for i in range(5))
+    filler = ("x" * 1000 + "\n") * 1200  # ~1.2 MB: la testa esce dalla coda di 1 MiB
+    tail = "".join(f"[ERROR] late failure {i}\n" for i in range(3))
+    (base / "Player.log").write_text(head + filler + tail)
+    loop_lines = ["[2026-12-29 18:54:41,969] [INFO] start"]
+    for i in range(250):
+        loop_lines.append(f"[2026-12-29 18:54:41,969] [ERROR] Item road check failed: System.IndexOutOfRangeException at line {100 + i}")
+    loop_lines.append("[2026-12-29 18:54:42,000] [WARN] just a warning")
+    (base / "Logs" / "Mod.log").write_text("\n".join(loop_lines) + "\n")
+    crash = base / ".cache" / "backtrace" / "crashpad" / "reports"
+    crash.mkdir(parents=True)
+    (crash / "demo.dmp").write_bytes(b"MDMP" + b"0" * 100)
+    rep = base / "Logs" / ".ParkingLotTool-Logs" / "Crash"
+    rep.mkdir(parents=True)
+    (rep / "Crash_DEMO.zip").write_bytes(b"PK\x03\x04")
+    ctx = Ctx(demo=False, project_root=tmp, overrides={"prefix_path": str(pfx)})
+    cs2logs.invalidate()
+    res = cs2logs.scan(ctx)
+    assert res["available"], res
+    files = {f["name"]: f for f in res["files"]}
+    assert files["Player.log"]["errors"] == 3, files["Player.log"]
+    assert files["Mod.log"]["errors"] == 250 and files["Mod.log"]["warnings"] == 1
+    assert files["Mod.log"]["error_loop"] is True
+    top = files["Mod.log"]["top"][0]
+    assert top["count"] == 250 and "<n>" in top["signature"] and "100" not in top["signature"], top
+    assert files["Player.log"]["error_loop"] is False
+    ids = {f["id"] for f in res["files"]}
+    assert "player" in ids and any(i.startswith("log-") for i in ids)
+    assert str(base) not in json.dumps(res)
+    assert len(res["crashes"]["dumps"]) == 1 and len(res["crashes"]["reports"]) == 1
+    r = cs2logs.read(ctx, "player")
+    assert r["available"] and r["summary"]["errors"] == 3, r["summary"]
+    try:
+        cs2logs.read(ctx, "../../etc/passwd")
+        assert False, "id arbitrario accettato"
+    except ValueError:
+        pass
+    cs2logs.invalidate()
+
+
+def test_diagnostics_preflight_checks(tmp):
+    pfx = tmp / "pfx"
+    base = _cs2_base(pfx)
+    cache = base / ".cache" / "Mods"
+    (base / "Logs").mkdir(parents=True)
+    (base / "continue_game.json").write_text(json.dumps({"rawGameVersion": "1.7.0f1"}))
+    (base / "Logs" / "Bad.log").write_text(
+        "\n".join(f"[ERROR] boom failure number {i}" for i in range(220)) + "\n")
+    (cache / "pdx_mods" / "200_1").mkdir(parents=True)
+    (cache / "pdx_mods" / "200_1" / "0Harmony.dll").write_bytes(b"junk 2.2.2.0 junk")
+    (cache / "pdx_mods" / "400_1").mkdir(parents=True)
+    (cache / "pdx_mods" / "400_1" / "0Harmony.dll").write_bytes(b"junk 2.3.3.0 junk")
+    pd = {"activePlaysetId": "ps1", "playsets": [
+        {"id": "ps1", "presentation": {"name": "Test"}, "modifiedAt": "2026-01-01T00:00:00.000Z",
+         "mods": [{"source": "pdx_mods", "sourceId": "200", "isEnabled": True},
+                  {"source": "pdx_mods", "sourceId": "300", "isEnabled": True}]}]}
+    (cache / "playset_config.json").write_text(json.dumps(pd))
+    (cache / "pdx_mods_cache.json").write_text(json.dumps({"items": [
+        {"source": "pdx_mods", "id": "200", "version": "1", "latestVersion": "1",
+         "displayName": "Old Mod", "requiredGameVersion": "1.6.*",
+         "dependencies": [{"id": "126542", "displayName": "Missing Pack", "type": "MOD"}]},
+        {"source": "pdx_mods", "id": "300", "version": "1", "latestVersion": "1",
+         "displayName": "Good Mod", "requiredGameVersion": "1.7.*", "dependencies": []},
+        {"source": "pdx_mods", "id": "126542", "version": "3", "latestVersion": "3",
+         "displayName": "Missing Pack", "requiredGameVersion": "1.5.*", "dependencies": []}]}))
+    crash = base / ".cache" / "backtrace" / "crashpad" / "reports"
+    crash.mkdir(parents=True)
+    (crash / "x.dmp").write_bytes(b"MDMP" + b"0" * 50)
+    ctx = Ctx(demo=False, project_root=tmp, overrides={"prefix_path": str(pfx)})
+    cs2logs.invalidate()
+    res = diagnostics.run(ctx, refresh=True)
+    checks = {c["id"]: c for c in res["checks"]}
+    assert checks["runtime_logs"]["status"] == "error", checks["runtime_logs"]
+    assert checks["crash_dumps"]["status"] == "warn", checks["crash_dumps"]
+    assert checks["mod_deps"]["status"] == "error" and "126542" in checks["mod_deps"]["detail"], checks["mod_deps"]
+    assert checks["mod_game_version"]["status"] == "warn" and "Old Mod" in checks["mod_game_version"]["detail"], checks["mod_game_version"]
+    assert checks["harmony_versions"]["status"] == "warn" and "2.2.2.0" in checks["harmony_versions"]["detail"] and "2.3.3.0" in checks["harmony_versions"]["detail"], checks["harmony_versions"]
+
+
+def test_thunderstore_versions_and_atomic_switch(tmp):
+    raw = [{"full_name": "Owner-Mod", "name": "Mod", "owner": "Owner", "is_deprecated": False,
+            "categories": [], "rating_score": 1, "website_url": "", "has_nsfw_content": False,
+            "versions": [{"version_number": f"1.{i}.0", "download_url": f"u{i}", "file_size": 10,
+                          "date_created": "2026-01-01", "dependencies": [], "description": "d"}
+                         for i in range(59, -1, -1)]}]
+    norm = thunderstore._normalize(raw)
+    assert len(norm[0]["versions"]) == 40 and norm[0]["latest"]["version"] == "1.59.0"
+    pkgs = thunderstore._normalize([{**raw[0], "versions": [
+        {"version_number": "2.0.0", "download_url": "u2", "file_size": 10, "date_created": "", "dependencies": []},
+        {"version_number": "1.0.0", "download_url": "u1", "file_size": 10, "date_created": "", "dependencies": []}]}])
+    ctx = Ctx(demo=True, project_root=tmp)
+    profiles.create(ctx, "Test", slug="t")
+    ctx.config["auto_apply"] = False
+    calls = {"fail": None}
+
+    def fake_download(url, timeout=90):
+        if url == calls["fail"]:
+            raise RuntimeError("rete giù")
+        if url == "u2":
+            return _zip_bytes({"v2.txt": "due"})
+        return _zip_bytes({"v1.txt": "uno"})
+
+    with patch.object(thunderstore, "catalog", return_value=(pkgs, {})), \
+            patch.object(thunderstore, "download", side_effect=fake_download):
+        rep = thunderstore.install(ctx, "t", "Owner-Mod", "1.0.0")
+        assert rep["changed"] is False
+        moddir = profiles.profile_dir(ctx, "t") / "plugins" / "Owner-Mod"
+        assert (moddir / "v1.txt").is_file()
+        thunderstore.set_enabled(ctx, "t", "Owner-Mod", False)
+        calls["fail"] = "u2"
+        try:
+            thunderstore.install(ctx, "t", "Owner-Mod", "2.0.0")
+            assert False, "download fallito ma install aggiornato"
+        except RuntimeError:
+            pass
+        assert (moddir / "v1.txt").is_file()
+        assert profiles.load_mods(ctx, "t")["Owner-Mod"]["version"] == "1.0.0"
+        calls["fail"] = None
+        rep = thunderstore.install(ctx, "t", "Owner-Mod", "2.0.0")
+        assert rep["previous_version"] == "1.0.0" and rep["changed"] is True
+        m = profiles.load_mods(ctx, "t")["Owner-Mod"]
+        assert m["version"] == "2.0.0" and m["enabled"] is False
+        assert (moddir / "v2.txt").is_file()
+        # zip corrotto: la versione buona precedente resta intatta
+        with patch.object(thunderstore, "download", return_value=b"not a zip"):
+            try:
+                thunderstore.install(ctx, "t", "Owner-Mod", "1.0.0")
+                assert False, "zip corrotto accettato"
+            except zipfile.BadZipFile:
+                pass
+        assert (moddir / "v2.txt").is_file() and profiles.load_mods(ctx, "t")["Owner-Mod"]["version"] == "2.0.0"
+        rep = thunderstore.update(ctx, "t", "Owner-Mod")
+        assert rep["previous_version"] == "2.0.0"
+
+
+def test_paradox_versions_restore_and_modified_at(tmp):
+    pfx = tmp / "pfx"
+    cache = _cs2_base(pfx) / ".cache" / "Mods"
+    (cache / "pdx_mods" / "100_1").mkdir(parents=True)
+    (cache / "pdx_mods" / "100_1" / "current.txt").write_text("uno")
+    (cache / "pdx_mods_HOLD_ALL" / "100_0").mkdir(parents=True)
+    (cache / "pdx_mods_HOLD_ALL" / "100_0" / "old.txt").write_text("zero")
+    pd = {"activePlaysetId": "ps1", "playsets": [
+        {"id": "ps1", "modifiedWith": "Cities: Skylines II", "modifiedAt": "2026-01-01T00:00:00.000Z",
+         "presentation": {"name": "Citta"}, "mods": [{"source": "pdx_mods", "sourceId": "100", "isEnabled": True}]},
+        {"id": "ps2", "modifiedWith": "Cities: Skylines II", "modifiedAt": "2026-01-01T00:00:00.000Z",
+         "presentation": {"name": "Vuoto"}, "mods": []}]}
+    (cache / "playset_config.json").write_text(json.dumps(pd))
+    (cache / "pdx_mods_cache.json").write_text(json.dumps({"items": [
+        {"source": "pdx_mods", "id": "100", "version": "1", "latestVersion": "2",
+         "displayName": "Mod Demo", "size": 10, "requiredGameVersion": "1.7.*", "changelog": ["fix"],
+         "dependencies": [{"id": "999", "displayName": "Dep", "type": "MOD"}]},
+        {"source": "pdx_mods", "id": "100", "version": "0", "userModVersion": "0.9.0",
+         "latestVersion": "2", "displayName": "Mod Demo", "size": 5, "changelog": "vecchia"},
+        {"source": "pdx_mods", "id": "100", "version": "2", "userModVersion": "2.0.0",
+         "latestVersion": "2", "displayName": "Mod Demo", "size": 20, "changelog": "nuova"}]}))
+    ctx = Ctx(demo=False, project_root=tmp, overrides={"prefix_path": str(pfx)})
+    d = {"prefix_path": str(pfx)}
+    o = paradox.overview(ctx, d)
+    m = o["playsets"][0]["mods"][0]
+    assert m["version"] == "1" and m["update_available"], m
+    h = paradox.get_mod_versions(ctx, "100")
+    assert h["installed_version"] == "1" and h["latest_version"] == "2"
+    byver = {v["version"]: v for v in h["versions"]}
+    assert byver["0"]["available"] and "pdx_mods_HOLD_ALL" in byver["0"]["local"]
+    assert byver["1"]["installed"] and byver["1"]["available"] and byver["2"]["available"] is False
+    assert byver["1"]["changelog"] == ["fix"]
+    for bad in ("../x", "100_1/../2", "", "abc"):
+        try:
+            paradox.get_mod_versions(ctx, bad)
+            assert False, f"id accettato: {bad}"
+        except RuntimeError:
+            pass
+    for badver in ("../x", "0/1", "", "..", "a/b"):
+        with patch.object(paradox, "_game_running", return_value=False):
+            try:
+                paradox.install_local_version(ctx, "100", badver)
+                assert False, f"versione accettata: {badver}"
+            except RuntimeError:
+                pass
+    with patch.object(paradox, "_game_running", return_value=True):
+        try:
+            paradox.install_local_version(ctx, "100", "0")
+            assert False, "gioco in esecuzione non bloccato"
+        except RuntimeError:
+            pass
+    with patch.object(paradox, "_game_running", return_value=False):
+        try:
+            paradox.install_local_version(ctx, "100", "2")
+            assert False, "versione non locale accettata"
+        except RuntimeError:
+            pass
+    real_move = shutil.move
+
+    def failing_move(src, dst):
+        if Path(src).name.startswith(".skyline-staging-"):
+            raise OSError("disco pieno simulato")
+        return real_move(src, dst)
+
+    with patch.object(paradox, "_game_running", return_value=False), \
+            patch.object(paradox.shutil, "move", side_effect=failing_move):
+        try:
+            paradox.install_local_version(ctx, "100", "0")
+            assert False, "errore di move non propagato"
+        except OSError:
+            pass
+    assert (cache / "pdx_mods" / "100_1" / "current.txt").is_file()
+    assert not (cache / "pdx_mods" / "100_0").exists()
+    assert not list(cache.glob(".skyline-staging-*"))
+    with patch.object(paradox, "_game_running", return_value=False):
+        r = paradox.install_local_version(ctx, "100", "0")
+    assert r["installed_version"] == "0" and r["previous_version"] == "1" and r["restart_required"] is True
+    assert (cache / "pdx_mods" / "100_0" / "old.txt").is_file()
+    assert not (cache / "pdx_mods" / "100_1").exists()
+    backup = Path(r["backup_path"])
+    assert (backup / "100_1" / "current.txt").is_file()
+    assert (cache / "pdx_mods_HOLD_ALL" / "100_0" / "old.txt").is_file()
+    o2 = paradox.overview(ctx, d)
+    m2 = o2["playsets"][0]["mods"][0]
+    assert m2["version"] == "0" and m2["update_available"], m2
+    with patch.object(paradox, "_game_running", return_value=False):
+        try:
+            paradox.install_local_version(ctx, "100", "0")
+            assert False, "versione già corrente ripristinata"
+        except RuntimeError:
+            pass
+    # modifiedAt aggiornato da toggle (anche su playset non attivo) e set_active
+    paradox.toggle_mod(ctx, d, "ps1", "100")
+    data = json.loads((cache / "playset_config.json").read_text())
+    assert data["playsets"][0]["modifiedAt"] != "2026-01-01T00:00:00.000Z"
+    assert data["playsets"][0]["modifiedAt"].endswith("Z") and "." in data["playsets"][0]["modifiedAt"]
+    assert data["playsets"][0]["modifiedWith"] == "Cities: Skylines II"
+    assert data["playsets"][1]["modifiedAt"] == "2026-01-01T00:00:00.000Z"
+    before_ps1 = data["playsets"][0]["modifiedAt"]
+    time.sleep(0.01)
+    paradox.set_active(ctx, d, "ps2")
+    data = json.loads((cache / "playset_config.json").read_text())
+    assert data["activePlaysetId"] == "ps2"
+    assert data["playsets"][0]["modifiedAt"] != before_ps1
+    assert data["playsets"][1]["modifiedAt"] != "2026-01-01T00:00:00.000Z"
+    assert data["playsets"][0]["modifiedWith"] == "Cities: Skylines II"
 
 
 def main():

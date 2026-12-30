@@ -458,3 +458,10 @@ details.raw pre{background:var(--bg-deep);border:1px solid var(--border);border-
 @media (max-width:480px){
   .grid-stats{grid-template-columns:1fr}
 }
+
+/* ---------- log runtime CS2 ---------- */
+.runtime-list{display:flex;flex-direction:column;margin-top:12px;border:1px solid var(--border);border-radius:3px;overflow:hidden}
+.runtime-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:var(--panel2);border-bottom:1px solid var(--border)}
+.runtime-row:last-child{border-bottom:none}
+.runtime-main{min-width:0;flex:1}
+.log-last-err{margin-top:4px;color:var(--err);overflow-wrap:anywhere}

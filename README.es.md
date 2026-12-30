@@ -84,8 +84,14 @@ rm -rf ~/.local/share/skyline ~/.local/bin/skyline \
 | **Perfiles al estilo Skyve** | Varios perfiles (Vanilla+, Modded, Test…), activar/duplicar/eliminar, aplicación sincronizada con `BepInEx/plugins` |
 | **Actualizaciones** | Compara versiones instaladas ↔ últimas, actualización individual o masiva |
 | **Paradox Mods** | Lee `playset_config.json` / `mod_directory.json` en el prefijo, activa playsets, activar/desactivar por mod, limpieza de versiones antiguas, copias de seguridad automáticas |
-| **Diagnóstico** | 13 comprobaciones de compatibilidad con correcciones automáticas + notas de Linux/Proton (ProtonDB, registros, parches del juego…) |
+| **Diagnóstico** | 18 comprobaciones de compatibilidad con correcciones automáticas + notas de Linux/Proton (ProtonDB, registros, parches del juego…) |
 | **Inicio del juego** | `steam -applaunch 949230` (o mediante Flatpak) directamente desde la interfaz |
+
+## 🔎 Preflight de CS2 y versiones de mods
+
+- **Registros y fallos**: Diagnóstico lee solo la cola reciente de `Player.log`, `Player-prev.log` y `Logs/*.log`, detectando bucles de errores, volcados/informes de fallos, dependencias de Paradox faltantes, versiones de Harmony mezcladas y mods creadas para otra versión del juego. El visor multilog tiene filtros y búsqueda.
+- **Thunderstore**: hasta 40 versiones por mod; desde **Mis mods** → **Versiones** puedes actualizar o volver a una versión anterior. El estado activado/desactivado se conserva y la versión anterior solo se sustituye tras una extracción correcta.
+- **Paradox**: el detalle de la mod muestra el historial de versiones y el changelog. Si una versión ya está en el disco (`pdx_mods`, `mods_subscribed`, carpetas `HOLD_*`) puedes restaurarla con el juego cerrado: Skyline guarda las carpetas actuales en `.cache/Mods/.skyline-backups/`. El launcher de Paradox puede volver a descargar la última versión al siguiente inicio; Skyline nunca descarga mods de Paradox directamente.
 
 ## 🧭 Configuración inicial recomendada
 
