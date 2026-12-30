@@ -413,6 +413,17 @@ def test_bepinex_read_log(tmp):
     assert bepinex.read_log(str(tmp / "missing"))["available"] is False
 
 
+def test_bepinex_doorstop_general_section(tmp):
+    game = tmp / "game"
+    (game / "BepInEx" / "core").mkdir(parents=True)
+    (game / "winhttp.dll").write_bytes(b"MZ")
+    (game / "BepInEx" / "core" / "BepInEx.dll").write_bytes(b"MZ")
+    (game / "BepInEx" / "core" / "BepInEx.Preloader.dll").write_bytes(b"MZ")
+    (game / "doorstop_config.ini").write_text("[General]\nenabled = false\ntarget_assembly = BepInEx\\core\\BepInEx.Preloader.dll\n")
+    st = bepinex.status(str(game))
+    assert st["installed"] and st["doorstop_enabled"] is False and st["doorstop_target_ok"] is True, st
+
+
 
 def _cs2_base(root):
     return (Path(root) / "drive_c" / "users" / "steamuser" / "AppData" / "LocalLow" /

@@ -51,10 +51,14 @@ def status(game_path):
         cfg = configparser.ConfigParser(interpolation=None, strict=False)
         try:
             cfg.read_string(g.joinpath("doorstop_config.ini").read_text(encoding="utf-8-sig"))
+            # Doorstop 4 usa [General] (enabled, target_assembly); le versioni vecchie [UnityDoorstop].
             section = next((s for s in cfg.sections() if s.casefold() == "unitydoorstop"), None)
+            if section is None:
+                section = next((s for s in cfg.sections() if s.casefold() == "general"), None)
             if section:
                 out["doorstop_enabled"] = cfg.get(section, "enabled", fallback="true").strip().casefold() == "true"
-                target = cfg.get(section, "targetAssembly", fallback="BepInEx/core/BepInEx.Preloader.dll")
+                target = (cfg.get(section, "targetAssembly", fallback=None)
+                          or cfg.get(section, "target_assembly", fallback="BepInEx/core/BepInEx.Preloader.dll"))
                 out["doorstop_target_ok"] = (g / target.replace("\\", "/")).is_file()
         except (OSError, configparser.Error, UnicodeError):
             out["doorstop_enabled"] = None
